@@ -124,6 +124,7 @@ struct Appearance {
     let glow: NSColor                     // soft light behind the hands
     let ink: NSColor                      // hands
     let inkShadow: CGFloat                // shadow opacity under the hands
+    var edgeShade: CGFloat = 0            // soft light along the inside of the rim
 }
 
 let dark = Appearance(name: "dark", top: rgb(0x34373F), bottom: rgb(0x0D0E11),
@@ -132,6 +133,9 @@ let light = Appearance(name: "light", top: rgb(0xFBFBFD), bottom: rgb(0xD5D8DE),
                        glow: NSColor.white.withAlphaComponent(0.65), ink: rgb(0x1C1C1E), inkShadow: 0.18)
 let mono = Appearance(name: "mono", top: rgb(0x55575C), bottom: rgb(0x2F3034),
                       glow: NSColor.white.withAlphaComponent(0.05), ink: rgb(0xD9D9DE), inkShadow: 0.30)
+// Variant (not shipped): flat black, no gradient or glow, only a faint rim.
+let black = Appearance(name: "black", top: .black, bottom: .black, glow: .clear, ink: .white,
+                       inkShadow: 0, edgeShade: 0.16)
 
 // MARK: - Layers
 
@@ -173,11 +177,14 @@ let body = NSRect(x: 100, y: 100, width: 824, height: 824)
 let corner: CGFloat = 185.4
 
 /// Complete legacy icon: shadowed rounded body, background, hands.
-func composeIcon(_ a: Appearance, pixels n: Int) -> NSBitmapImageRep {
+/// `canvas` is the part of the 1024 grid that fills the bitmap (the whole grid
+/// for the app icon, just the body plus a little shadow room for favicons).
+func composeIcon(_ a: Appearance, pixels n: Int,
+                 canvas: NSRect = NSRect(x: 0, y: 0, width: 1024, height: 1024)) -> NSBitmapImageRep {
     let rep = bitmap(n)
-    let s = CGFloat(n) / 1024
+    let s = CGFloat(n) / canvas.width
     draw(into: rep) {
-        let t = NSAffineTransform(); t.scale(by: s); t.concat()
+        let t = NSAffineTransform(); t.scale(by: s); t.translateX(by: -canvas.minX, yBy: -canvas.minY); t.concat()
         let shape = NSBezierPath(roundedRect: body, xRadius: corner, yRadius: corner)
         NSGraphicsContext.saveGraphicsState()
         let drop = NSShadow()
@@ -195,7 +202,18 @@ func composeIcon(_ a: Appearance, pixels n: Int) -> NSBitmapImageRep {
         // 16 pt @2x) larger and without a shadow, which only blurs them there
         let small = n <= 32
         drawHands(a, width: body.width * (small ? 0.80 : 0.70), center: NSPoint(x: body.midX, y: body.midY),
-                  scale: s, shadowed: !small)
+                  scale: s, shadowed: !small && a.inkShadow > 0)
+        if a.edgeShade > 0 {
+            // inner shadow: fill everything outside the body, clipped to the
+            // body, so only the blurred shadow lands just inside the rim
+            let outside = NSBezierPath(rect: body.insetBy(dx: -200, dy: -200))
+            outside.append(shape.reversed)
+            let rim = NSShadow()
+            rim.shadowColor = NSColor.white.withAlphaComponent(a.edgeShade)
+            rim.shadowBlurRadius = 36 * s
+            rim.set()
+            NSColor.black.setFill(); outside.fill()
+        }
         NSGraphicsContext.restoreGraphicsState()
 
         // hairline edge light, as on system icons
@@ -230,6 +248,14 @@ precondition(iconutil.terminationStatus == 0, "iconutil failed")
 // Raycast extension icon (extension + its commands, e.g. "Search Tickets"):
 // 512² PNG, same composition as the app icon so both read as one product.
 save(composeIcon(dark, pixels: 512), "../raycast/assets/icon.png")
+
+// Project icons in the repo root (T3 Code picks up favicon.png): the body
+// cropped tight, so it reads at sidebar size. favicon-black.png is the flat
+// black variant, kept for comparison.
+let faviconCanvas = body.insetBy(dx: -8, dy: -8)
+save(composeIcon(dark, pixels: 256, canvas: faviconCanvas), "../favicon.png")
+save(composeIcon(black, pixels: 256, canvas: faviconCanvas), "../favicon-black.png")
+save(composeIcon(black, pixels: 1024), "Icon/previews/black.png")
 
 // MARK: - Previews
 
