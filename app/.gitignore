@@ -1,0 +1,4 @@
+.build/
+Handzoff.app/
+.DS_Store
+releases/

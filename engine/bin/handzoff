@@ -1,0 +1,1313 @@
+#!/usr/bin/env zsh
+# handzoff — hand Jira tickets to opencode agents working in git worktrees.
+#
+# Usage: handzoff <command> [TICKET-KEY] [TEXT]    (`handzoff help` lists every command)
+#
+# DRY_RUN=1 handzoff run     # list what would happen, do nothing
+
+set -euo pipefail
+
+# the Handzoff app launches us with a minimal PATH — pin the tools we need
+export PATH="$HOME/.opencode/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+
+# Locations — nothing lives in the source tree. Paths stay free of spaces:
+# they are spliced into sandbox profiles and Terminal command strings.
+#   config  ~/.config/handzoff/config.env        (HANDZOFF_CONFIG)
+#   data    ~/.local/share/handzoff               (HANDZOFF_HOME)
+#     state/     agents.json, sessions.json, ui_* overrides   (HANDZOFF_STATE)
+#     opencode/  isolated OpenCode session store
+#     jarkdown/  working directory for ticket downloads (holds its .env)
+CONFIG="${HANDZOFF_CONFIG:-$HOME/.config/handzoff/config.env}"
+DATA_DIR="${HANDZOFF_HOME:-$HOME/.local/share/handzoff}"
+STATE_DIR="${HANDZOFF_STATE:-$DATA_DIR/state}"
+OC_DIR="$DATA_DIR/opencode"
+OC_DB="$OC_DIR/opencode/opencode.db"
+
+dry()  { [[ "${DRY_RUN:-0}" == "1" ]]; }
+die()  { echo "handzoff: $*" >&2; exit 1; }
+info() { echo "handzoff: $*"; }
+
+usage() {
+  cat <<'USAGE'
+handzoff — hand Jira tickets to opencode agents working in git worktrees
+
+Usage: handzoff <command> [TICKET-KEY] [TEXT]
+
+Setup
+  check                 verify dependencies, Jira login and the repo mapping
+  help                  this text
+
+Tickets
+  fetch                 download context (markdown + attachments) for assigned tickets
+  refetch KEY           download one ticket's context again
+  run                   fetch, then start an agent for every ticket not handled yet
+  watch                 `run` every POLL_INTERVAL seconds
+  retry KEY             forget that KEY was handled and run it again
+
+Agents
+  analyze KEY           write KEY-analysis.md, no code changes
+  implement KEY         implement the ticket in its worktrees
+  test KEY              verify the implementation, write KEY-test-report.md
+  prompt KEY TEXT       run a free-form instruction in the ticket's worktree
+  answer KEY TEXT       answer the question an agent stopped on, and resume it
+  pause KEY             stop the agent, keeping its session
+  resume KEY            continue a paused agent
+
+Sessions
+  tui KEY               open the opencode TUI in the ticket's worktree (Terminal)
+  continue KEY          resume the ticket's session interactively (Terminal)
+  history KEY           write the session transcript to KEY-transcript.md
+  session KEY           print the ticket's recorded session
+  html KEY              render KEY-analysis.md as HTML, print the path
+
+Worktrees
+  rm-worktrees KEY      remove the ticket's worktrees (branches kept)
+  archive KEY           commit open work, remove worktrees, rename the branch archive/KEY
+  unarchive KEY         undo archive
+  dedupe-all            hardlink duplicate attachments
+
+DRY_RUN=1 handzoff <command>   print what would happen, change nothing
+Config: ~/.config/handzoff/config.env (template: engine/config.env.example)
+USAGE
+}
+case "${1:-}" in help|-h|--help) usage; exit 0 ;; esac
+
+mkdir -p "$STATE_DIR"
+
+# --- failure readout for the menu bar app ------------------------------------
+# stderr of every run lands in a single file; on exit the outcome goes to
+# script-status.json (exit 0 clears it), where the app surfaces failures. The
+# file is echoed back to the caller's stderr so the CLI is not silent.
+SCRIPT_STATUS="$STATE_DIR/script-status.json"
+exec {CALLER_STDERR}>&2
+exec 2>"$STATE_DIR/script-error.log"
+
+script_finish() {
+  local code=$?
+  local msg=""
+  if [[ -s "$STATE_DIR/script-error.log" ]]; then
+    msg=$(tr '\n' ' ' <"$STATE_DIR/script-error.log" | head -c 400)
+    cat "$STATE_DIR/script-error.log" >&$CALLER_STDERR 2>/dev/null || true
+  fi
+  jq -cn --argjson ts "$(date +%s)" --argjson exit "$code" --arg error "$msg" \
+    '{ts:$ts, exit:$exit, error:$error}' >"$SCRIPT_STATUS" 2>/dev/null || true
+}
+trap 'script_finish' EXIT
+# ----------------------------------------------------------------------------
+
+[[ -f "$CONFIG" ]] || die "missing $CONFIG (copy engine/config.env.example there and fill it in)"
+source "$CONFIG"
+
+# Every setting below can also be changed in the app's Settings, which writes
+# state/ui_<name> files. They are applied after config.env, so they win; the
+# app removes a file again once its value matches config.env.
+_override() { # $1 = file suffix -> prints the override; fails when there is none
+  [[ -s "$STATE_DIR/ui_$1" ]] && print -r -- "$(<"$STATE_DIR/ui_$1")"
+}
+
+# Root directory containing all repos.
+WORKSPACE_ROOT="$(_override workspace_root || print -r -- "${WORKSPACE_ROOT:-$HOME/src}")"
+
+# Ticket context (markdown, attachments, analysis, summaries) lives outside any
+# repo, by default under the workspace root.
+CONTEXT_DIR="$(_override context || print -r -- "${HANDZOFF_CONTEXT_DIR:-$WORKSPACE_ROOT/.jira-context}")"
+mkdir -p "$CONTEXT_DIR"
+PROCESSED="$STATE_DIR/processed.list"
+touch "$PROCESSED"
+
+for _var in MAX_PARALLEL POLL_INTERVAL JQL UI_JQL AGENT_PROMPT ANALYZE_PROMPT TEST_PROMPT; do
+  if _value=$(_override "$_var"); then export "$_var"="$_value"; fi
+done
+# state/ui_repomap replaces the whole map: one `PROJECT=repoA,repoB` per line
+typeset -A REPO_MAP
+if _value=$(_override repomap); then
+  REPO_MAP=()
+  for _var in ${(f)_value}; do
+    [[ "$_var" == *=* ]] && REPO_MAP[${${_var%%=*}// /}]="${_var#*=}"
+  done
+fi
+unset _var _value
+
+# Ticket keys are spliced into paths, branch names and patterns, and reach us
+# from the app's URL scheme, so anything that is not a Jira key is refused.
+require_key() { # $1=command $2=key [$3=extra usage]
+  [[ "${2:-}" =~ '^[A-Za-z][A-Za-z0-9_]*-[0-9]+$' ]] \
+    || die "usage: handzoff $1 TICKET-KEY${3:+ $3}"
+}
+
+require_jira() {
+  local v
+  for v in JIRA_SITE JIRA_EMAIL JIRA_API_TOKEN; do
+    [[ -n "${(P)v:-}" ]] || die "$v is not set (see $CONFIG)"
+  done
+}
+
+# --- agents.json writers -------------------------------------------------------
+# Every write goes through these, so the format the app decodes (AgentEntry in
+# app/Sources/HandzoffCore/Agents.swift) is defined in one place and covered by
+# tests/contract. Change a shape here -> run tests/contract/run.sh --update.
+# Writes are a locked read-modify-write: agents finish concurrently.
+update_agents_json() {
+  while ! mkdir "$STATE_DIR/agents.lock" 2>/dev/null; do sleep 0.2; done
+  [[ -s "$STATE_DIR/agents.json" ]] || echo '{}' > "$STATE_DIR/agents.json"
+  local tmp="$STATE_DIR/agents.json.tmp"
+  if jq "$@" "$STATE_DIR/agents.json" >"$tmp"; then
+    mv "$tmp" "$STATE_DIR/agents.json"
+  fi
+  rmdir "$STATE_DIR/agents.lock"
+}
+
+agent_launched() { # $1=key $2=pid $3=mode [$4=resume]
+  if [[ "${4:-}" == "resume" ]]; then
+    update_agents_json --arg k "$1" --argjson p "$2" --arg m "$3" \
+      '.[$k] = {pid:$p, exit:null, files:0, mode:$m, errorPhase:null, errorMessage:null, waiting:false}'
+  else
+    update_agents_json --arg k "$1" --argjson p "$2" --arg m "$3" \
+      '.[$k] = {pid:$p, exit:null, files:0, mode:$m, errorPhase:null, errorMessage:null}'
+  fi
+}
+agent_resumed()  { update_agents_json --arg k "$1" --argjson p "$2" '.[$k].pid = $p | .[$k].paused = false'; }
+agent_paused()   { update_agents_json --arg k "$1" '.[$k].paused = true'; }
+agent_waiting()  { update_agents_json --arg k "$1" --argjson w "$2" '.[$k].waiting = $w'; } # $2=true|false
+agent_forget()   { update_agents_json --arg k "$1" 'del(.[$k])'; }
+agent_succeeded() { # $1=key $2=exit $3=files $4=testResult (pass|inconclusive|"")
+  update_agents_json --arg k "$1" --argjson e "$2" --argjson f "$3" --arg tr "$4" \
+    '.[$k].exit = $e | .[$k].files = $f | .[$k].paused = false | .[$k].waiting = false | .[$k].testResult = (if $tr == "" then null else $tr end)'
+}
+agent_failed() { # $1=key $2=exit $3=files $4=errorPhase $5=errorMessage $6=testResult
+  update_agents_json --arg k "$1" --argjson e "$2" --argjson f "$3" \
+    --arg ep "$4" --arg em "$5" --arg tr "$6" \
+    '.[$k].exit = $e | .[$k].files = $f | .[$k].errorPhase = $ep | .[$k].errorMessage = $em | .[$k].testResult = (if $tr == "" then null else $tr end)'
+}
+agent_field() { # $1=key $2=field -> prints the value, or nothing
+  jq -r --arg k "$1" --arg f "$2" '.[$k][$f] // empty' "$STATE_DIR/agents.json" 2>/dev/null || true
+}
+
+# Shape of <KEY>-question.json, the file an agent writes when it needs a
+# decision. Shown verbatim to agents in the prompt; decoded by AgentQuestion in
+# app/Sources/HandzoffCore/Agents.swift; fixture in tests/contract.
+QUESTION_SHAPE='{"header":"<=30 char label","question":"the full question","options":[{"label":"short label","description":"what choosing this means"}],"multiple":false,"custom":true}'
+
+# --- repos and worktrees -------------------------------------------------------
+# resolve a REPO_MAP entry to an absolute path (accepts absolute or root-relative)
+resolve_repo() {
+  local v=${1/#\~/$HOME}
+  if [[ "$v" == /* ]]; then print -r -- "$v"; else print -r -- "$WORKSPACE_ROOT/$v"; fi
+}
+
+# $1=ticket key -> all mapped repo paths (primary first), comma lists supported
+repos_for() {
+  local project="${1%%-*}"
+  local raw="${REPO_MAP[$project]:-}"
+  local r
+  for r in ${(s:,:)raw}; do resolve_repo "${r// /}"; done
+}
+repo_for() {
+  repos_for "$1" | head -n 1
+}
+
+# $1=ticket key -> every existing worktree of the ticket (primary repo first)
+ticket_worktrees() {
+  local repo
+  for repo in $(repos_for "$1"); do
+    [[ -d "$repo/.worktrees/$1" ]] && print -r -- "$repo/.worktrees/$1"
+  done
+  return 0
+}
+# $1=ticket key -> the worktree agents run in; fails when there is none
+ticket_worktree() {
+  local wt
+  wt=$(ticket_worktrees "$1" | head -n 1)
+  [[ -n "$wt" ]] && print -r -- "$wt"
+}
+
+# --- session persistence (ticket -> opencode session) ----------------------
+SESSIONS_FILE="$STATE_DIR/sessions.json"
+SESSIONS_PORT=45700          # shared local opencode serve port for API queries
+
+sessions_lock()  { while ! mkdir "$STATE_DIR/sessions.lock" 2>/dev/null; do sleep 0.2; done; }
+sessions_unlock(){ rmdir "$STATE_DIR/sessions.lock" 2>/dev/null; }
+
+session_record_get() { # $1=key -> prints json record or empty
+  sessions_lock
+  [[ -s "$SESSIONS_FILE" ]] && jq -c --arg k "$1" '.[$k] // empty' "$SESSIONS_FILE"
+  sessions_unlock
+}
+
+session_record_set() { # $1=key $2=sessionId $3=worktree $4=stale $5=db
+  sessions_lock
+  [[ -s "$SESSIONS_FILE" ]] || echo '{}' > "$SESSIONS_FILE"
+  local now
+  now=$(date +%s)
+  local tmp="$SESSIONS_FILE.tmp"
+  jq --arg k "$1" --arg sid "$2" --arg wt "$3" --argjson st "$4" --arg db "${5:-}" --argjson now "$now" \
+    '.[$k] = {sessionId:$sid, worktree:$wt, db:$db, createdAt:(.[$k].createdAt // $now), updatedAt:$now, stale:$st}' \
+    "$SESSIONS_FILE" >"$tmp" && mv "$tmp" "$SESSIONS_FILE"
+  sessions_unlock
+}
+
+rec_field() { # $1=session record (json) $2=field -> prints the value, or nothing
+  jq -r --arg f "$2" '.[$f] // empty' <<<"$1" 2>/dev/null || true
+}
+
+sql_quote() { print -r -- "${1//\'/\'\'}"; }
+
+# Ensure an opencode serve (API) is running against the given session DB.
+# Only OPENCODE_DB is isolated: provider credentials and config stay in the
+# normal OpenCode directories, so authenticated providers remain available.
+serve_start() { # $1=worktree (cwd) $2=db -> prints http://127.0.0.1:PORT or empty
+  local wt=$1 port=$SESSIONS_PORT
+  local db=${2:-$OC_DB}
+  case "$db" in
+    "$OC_DB") port=$SESSIONS_PORT ;;
+    "$HOME/.local/share/opencode/opencode.db") port=$((SESSIONS_PORT + 1)) ;;
+    *) port=$((SESSIONS_PORT + 2)) ;;
+  esac
+  # reuse an existing listener on our port
+  if curl -sf "http://127.0.0.1:$port/session" >/dev/null 2>&1; then
+    echo "http://127.0.0.1:$port"; return 0
+  fi
+  ( cd "$wt" && env -u OPENCODE_SERVER_PASSWORD -u OPENCODE_SERVER_USERNAME \
+      OPENCODE_DB="$db" \
+      nohup opencode serve --port "$port" >/dev/null 2>&1 & )
+  # wait for readiness
+  local i
+  for i in {1..25}; do
+    if curl -sf "http://127.0.0.1:$port/session" >/dev/null 2>&1; then
+      echo "http://127.0.0.1:$port"; return 0
+    fi
+    sleep 0.4
+  done
+  echo ""
+}
+
+# OpenCode 2.x stores sessions in session_v2; older builds used session. Both
+# tables can coexist in one database, so always check both.
+session_tables() { # $1=db -> prints the session tables that exist
+  local db=$1
+  [[ -f "$db" ]] || return 0
+  sqlite3 "$db" "SELECT name FROM sqlite_master
+    WHERE type='table' AND name IN ('session_v2','session')
+    ORDER BY CASE name WHEN 'session_v2' THEN 0 ELSE 1 END;" 2>/dev/null
+}
+
+session_has_id_in() { # $1=db $2=worktree $3=session id
+  local db=$1 wt=$(sql_quote "$2") id=$(sql_quote "$3") table found
+  [[ -f "$db" ]] || return 1
+  for table in $(session_tables "$db"); do
+    found=$(sqlite3 "$db" "SELECT 1 FROM $table
+      WHERE id = '$id' AND directory = '$wt' LIMIT 1;" 2>/dev/null)
+    [[ -n "$found" ]] && return 0
+  done
+  return 1
+}
+
+# Newest session for a worktree across the canonical stores. Desktop and T3
+# runs use the default store; the engine's own runs use the isolated one.
+# Prints "<db><TAB><sessionId>" or nothing. Deliberately never matches by
+# title — sessions from deleted/relocated worktrees must not be resurrected.
+session_lookup() { # $1=worktree
+  local wt=$(sql_quote "$1") db sid ts best_sid="" best_db="" best_ts=0 table
+  local -a dbs
+  typeset -U dbs
+  [[ -n "${OPENCODE_DB:-}" ]] && dbs+=("$OPENCODE_DB")
+  dbs+=("$HOME/.local/share/opencode/opencode.db")
+  dbs+=("$OC_DB")
+  dbs+=("$HOME/.local/share/opencode/opencode/opencode.db")
+  for db in $dbs; do
+    [[ -f "$db" ]] || continue
+    for table in $(session_tables "$db"); do
+      IFS=$'\t' read -r sid ts <<< "$(sqlite3 -separator $'\t' "$db" \
+        "SELECT id, time_created FROM $table WHERE directory = '$wt'
+         ORDER BY time_created DESC LIMIT 1;" 2>/dev/null)"
+      [[ -n "$sid" ]] || continue
+      if (( ${ts:-0} > best_ts )); then
+        best_sid=$sid
+        best_db=$db
+        best_ts=${ts:-0}
+      fi
+    done
+  done
+  [[ -n "$best_sid" ]] && printf '%s\t%s\n' "$best_db" "$best_sid"
+}
+
+# (Re)persist the session mapping for a ticket from the live DB. Prints record.
+# Discovery + validation are DB-direct (sqlite) — no server needed. Sessions
+# are only bound when they live in the ticket's current worktree; a recorded id
+# that vanished, or a missing worktree, marks the record stale (never
+# resurrects sessions from deleted worktrees by title).
+session_refresh() { # $1=key
+  local key=$1 wt
+  wt=$(ticket_worktree "$key") || { info "no worktree for $key"; return 1; }
+  local rec sid stale rec_db found found_db
+  rec=$(session_record_get "$key")
+  sid=$(rec_field "$rec" sessionId)
+  stale=$(rec_field "$rec" stale)
+  rec_db=$(rec_field "$rec" db)
+  # validate the recorded id in its own db first; otherwise look in all stores
+  if [[ -n "$sid" && -n "$rec_db" ]] && session_has_id_in "$rec_db" "$wt" "$sid"; then
+    found_db=$rec_db
+  else
+    found=$(session_lookup "$wt")
+    found_db=${found%%$'\t'*}
+    sid=${found#*$'\t'}
+    stale=false
+  fi
+  if [[ -n "$sid" ]]; then
+    session_record_set "$key" "$sid" "$wt" "${stale:-false}" "$found_db"
+    jq -c --arg k "$key" '.[$k]' "$SESSIONS_FILE"
+  elif [[ -z "$rec" ]]; then
+    info "no session yet for $key (run analyze/implement first)"
+  else
+    # a record existed but no live session in the current worktree: mark stale
+    session_record_set "$key" "" "$wt" true ""
+    jq -c --arg k "$key" '.[$k]' "$SESSIONS_FILE"
+  fi
+}
+
+# --- Jira ----------------------------------------------------------------------
+cmd_check() {
+  local bin
+  for bin in curl jq git sqlite3 sandbox-exec jarkdown opencode; do
+    command -v "$bin" >/dev/null || die "missing dependency: $bin"
+  done
+  command -v pandoc >/dev/null || info "optional: pandoc is not installed (HTML copies of analysis briefs are skipped)"
+  require_jira
+  local name
+  name=$(curl -sfu "$JIRA_EMAIL:$JIRA_API_TOKEN" "$JIRA_SITE/rest/api/3/myself" | jq -r .displayName) \
+    || die "Jira auth failed for $JIRA_SITE"
+  info "authenticated as $name"
+  (( ${#REPO_MAP} )) || info "WARNING: REPO_MAP is empty — no ticket can be worked on (see $CONFIG)"
+  local p primary
+  local -a mapped
+  for p in ${(k)REPO_MAP}; do
+    mapped=(${(s:,:)${REPO_MAP[$p]}})
+    primary=$(resolve_repo "$mapped[1]")
+    if [[ -d "$primary" ]]; then
+      info "map $p -> $primary (${#mapped} repo(s), root=$WORKSPACE_ROOT)"
+    else
+      info "WARNING: map $p -> $primary does not exist"
+    fi
+  done
+}
+
+fetch_keys() {
+  # status-agnostic: download context for ALL assigned open tickets, so any
+  # ticket the user clicks already has its description (In Progress included)
+  local jql="${UI_JQL:-$JQL}"
+  curl -sfu "$JIRA_EMAIL:$JIRA_API_TOKEN" \
+    -G "$JIRA_SITE/rest/api/3/search/jql" \
+    --data-urlencode "jql=$jql" \
+    --data-urlencode "fields=key,issuetype" \
+    --data-urlencode "maxResults=100" | jq -r '.issues[] | .key + "\t" + .fields.issuetype.name'
+}
+
+# jarkdown re-downloads an attachment for every reference to it in the ticket
+# description (a video embedded 10x is stored 10x). Replace byte-identical
+# duplicates with hardlinks: every filename keeps working, disk is shared.
+dedupe_context() {
+  local dir=$1
+  [[ -d "$dir" ]] || return 0
+  local -A seen
+  local f hash before after
+  before=$(du -sk "$dir" | cut -f1)
+  while IFS= read -r -d '' f; do
+    hash=$(md5 -q "$f")
+    if [[ -n "${seen[$hash]:-}" ]]; then
+      ln -f "${seen[$hash]}" "$f" 2>/dev/null || rm -f "$f"
+    else
+      seen[$hash]="$f"
+    fi
+  done < <(find "$dir" -type f -print0 | sort -z)
+  after=$(du -sk "$dir" | cut -f1)
+  (( before > after )) && info "deduped $dir: ${before}K -> ${after}K"
+  return 0
+}
+
+# Download one ticket (markdown + attachments) into the context dir. jarkdown
+# reads its credentials from a .env in the working directory; that file lives
+# in our own data dir so the token never lands in a repository.
+download_context() { # $1=key
+  require_jira
+  local dir="$DATA_DIR/jarkdown"
+  mkdir -p "$dir"
+  ( umask 077
+    printf 'JIRA_DOMAIN=%s\nJIRA_EMAIL=%s\nJIRA_API_TOKEN=%s\n' \
+      "${${${JIRA_DOMAIN:-$JIRA_SITE}#https://}%/}" "$JIRA_EMAIL" "$JIRA_API_TOKEN" >"$dir/.env" )
+  (cd "$dir" && jarkdown "$1" -o "$CONTEXT_DIR") || return 1
+  dedupe_context "$CONTEXT_DIR/$1"
+}
+
+# The agent needs the ticket text before it starts. Tickets added by hand in
+# the app are not covered by the fetch query, so they are downloaded here.
+ensure_context() { # $1=key
+  [[ -d "$CONTEXT_DIR/$1" ]] && return 0
+  if dry; then info "would download $1 into $CONTEXT_DIR"; return 0; fi
+  info "downloading $1 -> $CONTEXT_DIR"
+  download_context "$1" || die "could not download $1 from Jira"
+}
+
+copy_context() { # $1=key $2=worktree — the copy agents read
+  cp -Rc "$CONTEXT_DIR/$1" "$2/" 2>/dev/null || cp -R "$CONTEXT_DIR/$1" "$2/" 2>/dev/null || true
+}
+
+# Re-download a single ticket's MD + attachments (context dir + worktree copies).
+refetch_ticket() { # $1 = ticket key
+  local key=$1 wt
+  [[ -n "$(repo_for "$key")" ]] || die "no repo mapping for $key"
+  if dry; then info "would refetch $key into $CONTEXT_DIR"; return 0; fi
+  # download first, so a failed download keeps the context we already have
+  local keep="$CONTEXT_DIR/.$key.previous"
+  rm -rf "$keep"
+  [[ -d "$CONTEXT_DIR/$key" ]] && mv "$CONTEXT_DIR/$key" "$keep"
+  info "re-downloading $key -> $CONTEXT_DIR"
+  if ! download_context "$key"; then
+    rm -rf "$CONTEXT_DIR/$key"
+    [[ -d "$keep" ]] && mv "$keep" "$CONTEXT_DIR/$key"
+    die "could not download $key from Jira; kept the previous context"
+  fi
+  rm -rf "$keep"
+  for wt in $(ticket_worktrees "$key"); do
+    rm -rf "$wt/$key"
+    copy_context "$key" "$wt"
+    info "synced $key context into $wt"
+  done
+}
+
+cmd_fetch() {
+  require_jira
+  local keys key itype line
+  keys=$(fetch_keys) || die "Jira query failed"
+  [[ -n "$keys" ]] || { info "no open tickets assigned"; return 0; }
+  for line in ${(f)keys}; do
+    key="${line%%$'\t'*}"
+    itype="${line#*$'\t'}"
+    if [[ -z "$(repo_for "$key")" ]]; then
+      info "skip $key: no repo mapping for project ${key%%-*} (add it to REPO_MAP)"
+      continue
+    fi
+    # remember the issue type — branch prefix and Analysis handling derive from it
+    printf '%s' "$itype" >"$CONTEXT_DIR/$key.type"
+    if dry; then info "would fetch $key into $CONTEXT_DIR"; continue; fi
+    if [[ -f "$CONTEXT_DIR/$key.md" || -d "$CONTEXT_DIR/$key" ]]; then
+      info "context exists: $key"
+    else
+      info "downloading $key -> $CONTEXT_DIR"
+      download_context "$key" || info "could not download $key"
+    fi
+  done
+}
+
+# Refresh every assigned ticket before a single-ticket action. A Jira hiccup
+# must not block the action: it carries on with the context already on disk.
+refresh_contexts() {
+  (cmd_fetch) || info "ticket refresh failed; continuing with the context on disk"
+}
+
+# Jira issue type for a ticket: cached by fetch as <KEY>.type, else asked once.
+issue_type_for() { # $1=key
+  local meta="$CONTEXT_DIR/$1.type" itype
+  if [[ -s "$meta" ]]; then <"$meta"; return 0; fi
+  itype=$(curl -sfu "${JIRA_EMAIL:-}:${JIRA_API_TOKEN:-}" \
+    "${JIRA_SITE:-}/rest/api/3/issue/$1?fields=issuetype" 2>/dev/null \
+    | jq -r '.fields.issuetype.name // ""' 2>/dev/null) || true
+  [[ -n "$itype" ]] && printf '%s' "$itype" >"$meta"
+  print -r -- "$itype"
+}
+
+# Analysis workitems deliver a brief for a follow-up workitem, not code.
+is_analysis_type() { # $1=issue type
+  [[ "${1:l}" == analysis* ]]
+}
+refuse_analysis() { # $1=key
+  is_analysis_type "$(issue_type_for "$1")" \
+    && die "$1 is an Analysis workitem — it produces an implementation brief, not code"
+  return 0
+}
+
+# branch prefix follows the Jira issue type: bugs get fix/, everything else feat/
+branch_prefix() {
+  local itype
+  itype=$(issue_type_for "$1")
+  itype=${itype:l}
+  [[ "$itype" == bug* || "$itype" == *error* || "$itype" == *fault* ]] && echo "fix" || echo "feat"
+}
+
+# Render a markdown file to standalone HTML beside it (<name>.html), so a
+# ticket brief can be pasted into Jira with its formatting intact. pandoc is
+# the only dependency; if it is missing the markdown remains the deliverable
+# and the run still succeeds.
+render_html() { # $1 = markdown file -> ${1:r}.html
+  local md=$1 html=${1:r}.html
+  [[ -f "$md" ]] || return 1
+  if ! command -v pandoc >/dev/null 2>&1; then
+    print -u2 -- "pandoc not installed; skipping $html"
+    return 1
+  fi
+  pandoc -f gfm -t html -s "$md" -o "$html" 2>/dev/null || {
+    print -u2 -- "pandoc failed to render $md"
+    return 1
+  }
+}
+
+# --- agent runs ----------------------------------------------------------------
+signal_tree() { # $1=pid $2=signal — signal the whole agent process tree
+  local pid=$1 sig=$2 child
+  for child in $(pgrep -P "$pid" 2>/dev/null); do signal_tree "$child" "$sig"; done
+  kill -"$sig" "$pid" 2>/dev/null || true
+}
+
+# Verdict of a test report: pass, fail, inconclusive, or nothing. It is the last
+# verdict word in the first 30 lines; a FAIL whose report says the checks were
+# blocked or never ran is inconclusive (an infrastructure gap, not a product
+# failure). The app reads reports with the same rules (TestVerdict in
+# app/Sources/HandzoffCore/TicketArtifacts.swift); tests/contract keeps them equal.
+report_verdict() { # $1=report file
+  local verdict
+  verdict=$(head -30 "$1" | grep -ioE '\b(PASS|FAIL|INCONCLUSIVE)\b' 2>/dev/null | tail -1 | tr '[:upper:]' '[:lower:]') || true
+  if [[ "$verdict" == "fail" ]] && grep -qiE 'could not run|did not run|not run|blocked|unavailable|infrastructure|no playwright|dockerfile|setup failed' "$1"; then
+    verdict="inconclusive"
+  fi
+  print -r -- "$verdict"
+}
+
+# Record the outcome of a finished agent run into agents.json and copy its
+# artifacts out. $1=key $2=worktree $3=mode(analyze|implement|test|prompt) $4=exit code
+record_agent_finish() {
+  local key=$1 wt=$2 mode=$3 code=$4
+  local files error_msg error_phase validation_error="" test_result gd f p _w
+  # a TERM-triggered exit while paused is a deliberate pause, not a failure —
+  # the wrapper's wait returns when we kill the process for pause; skip recording
+  [[ "$(agent_field "$key" paused)" == "true" ]] && return 0
+  # count tracked changes across every worktree for this ticket — an
+  # implementation may land in a non-primary repo (repos.txt scoping)
+  files=0
+  for _w in $(ticket_worktrees "$key"); do
+    files=$(( files + $(git -C "$_w" status --porcelain -uno 2>/dev/null | wc -l | tr -d ' ') ))
+  done
+  # An agent that stopped to ask a question did not fail: it deliberately
+  # stopped before writing its phase artifact, so artifact validation is skipped.
+  local asked_question=false
+  [[ -f "$wt/$key-question.json" ]] && asked_question=true
+  # A run is only successful when it produced the artifact the next phase
+  # consumes. Some model/tool failures exit 0 after doing partial work.
+  if (( code == 0 )) && [[ "$asked_question" != "true" ]]; then
+    if [[ "$mode" == "analyze" && ! -f "$wt/$key-analysis.md" ]]; then
+      code=1
+      validation_error="analysis completed without writing $key-analysis.md"
+    elif [[ "$mode" == "implement" && ! -f "$wt/$key-summary.md" ]]; then
+      code=1
+      validation_error="implementation completed without writing $key-summary.md"
+    fi
+  fi
+  # A test run must produce a report ending in a PASS, FAIL, or INCONCLUSIVE
+  # verdict. Infrastructure and setup gaps are warnings, not product failures.
+  test_result=""
+  if [[ "$mode" == "test" ]]; then
+    if [[ ! -f "$wt/$key-test-report.md" ]]; then
+      if (( code == 0 )); then
+        code=1
+        validation_error="test completed without writing $key-test-report.md"
+        {
+          printf '# %s test report\n\n' "$key"
+          printf '## Verdict\n\nINCONCLUSIVE\n\n'
+          printf '## Failure\n\n%s\n\n' "$validation_error"
+          printf '## Agent log tail\n\n```text\n'
+          tail -80 "$wt/.agent.log" 2>/dev/null || true
+          printf '\n```\n'
+        } >"$wt/$key-test-report.md"
+      fi
+    else
+      test_result=$(report_verdict "$wt/$key-test-report.md")
+      if [[ "$test_result" == "fail" ]]; then
+        code=1
+        validation_error="tests failed (see $key-test-report.md)"
+      elif [[ "$test_result" == "inconclusive" ]]; then
+        validation_error="verification inconclusive (see $key-test-report.md)"
+      elif [[ "$test_result" != "pass" ]]; then
+        code=1
+        validation_error="test report has no PASS/FAIL/INCONCLUSIVE verdict"
+      fi
+    fi
+  fi
+  if (( code != 0 )); then
+    error_msg="${validation_error:-$(tail -5 "$wt/.agent.log" 2>/dev/null | grep -v "^$" | tail -1)}"
+    case "$mode" in
+      analyze) error_phase="analysis" ;;
+      test)    error_phase="testing" ;;
+      *)       error_phase="implementation" ;;
+    esac
+    agent_failed "$key" "$code" "$files" "$error_phase" "$error_msg" "$test_result"
+  else
+    agent_succeeded "$key" "$code" "$files" "$test_result"
+  fi
+  # stamp which model produced a generated file
+  for f in "$wt/$key-analysis.md" "$wt/$key-summary.md" "$wt/$key-test-report.md"; do
+    if [[ -f "$f" ]]; then
+      printf '\n---\n\n*Generated with: %s on %s*\n' "${AGENT_MODEL:-unknown}" "$(date '+%Y-%m-%d %H:%M')" >>"$f"
+    fi
+  done
+  # Copy the artifacts to the central context dir: the app and later phases
+  # read them from there, whichever repo's worktree the agent ran in.
+  for f in summary.md analysis.md test-report.md; do
+    [[ -f "$wt/$key-$f" ]] && { cp "$wt/$key-$f" "$CONTEXT_DIR/$key-$f" 2>/dev/null || true; }
+  done
+  # An Analysis workitem's deliverable is pasted into Jira, so render the
+  # brief as HTML next to the markdown as well.
+  if [[ -f "$wt/$key-analysis.md" ]] && is_analysis_type "$(issue_type_for "$key")"; then
+    render_html "$CONTEXT_DIR/$key-analysis.md" || true
+  fi
+  # persist the analysis's affected-repos list for later implement/test launches.
+  # Normalise: the agent may write a worktree path; we want repo roots.
+  if [[ -f "$wt/$key-repos.txt" ]]; then
+    local nfile="$CONTEXT_DIR/$key-repos.txt"
+    : >"$nfile"
+    while IFS= read -r p; do
+      p=${p%$'\r'}
+      [[ -z "$p" ]] && continue
+      p=${p%/\.worktrees/$key}
+      printf '%s\n' "$p" >>"$nfile"
+    done <"$wt/$key-repos.txt"
+  fi
+  # agent stopped to ask the user a question — surface it for the app
+  if [[ "$asked_question" == "true" ]]; then
+    cp "$wt/$key-question.json" "$CONTEXT_DIR/$key-question.json" 2>/dev/null || true
+    agent_waiting "$key" true
+  fi
+  # keep the generated files out of PRs (worktree-local exclude, not the shared repo)
+  gd=$(git -C "$wt" rev-parse --git-dir 2>/dev/null) &&
+    mkdir -p "$gd/info" && {
+      echo "$key-summary.md"
+      echo "$key-repos.txt"
+      echo "$key-test-report.md"
+      echo "$key-analysis.html"
+    } >>"$gd/info/exclude" 2>/dev/null || true
+  # capture the session mapping when a run completes successfully, so the
+  # app's "Continue session"/"View transcript" enable without a manual
+  # `session` call. Only binds sessions living in this worktree (no title
+  # fallback), so relocated/deleted worktrees stay unbound until re-analysis.
+  if (( code == 0 )) && [[ -d "$wt" ]]; then
+    local found found_db found_sid
+    found=$(session_lookup "$wt")
+    found_db=${found%%$'\t'*}
+    found_sid=${found#*$'\t'}
+    if [[ -n "$found_sid" ]]; then
+      session_record_set "$key" "$found_sid" "$wt" false "$found_db"
+    fi
+  fi
+}
+
+# A bare `git push` in a ticket worktree must only ever publish that ticket's own
+# branch, never the base it was cut from. Two settings enforce that together:
+#   - the branch tracks its same-named remote branch (origin/<branch>)
+#   - push.default=current keeps the destination local even if tracking is wrong
+# Both are re-applied every time a ticket worktree is prepared, because setting
+# them at creation is not idempotent: a worktree created by an older version may
+# still track the base branch, and `git push` then fast-forwards that base.
+# The upstream is per branch (so it only claims this ticket's branch); push.default
+# is per worktree, so the repo's own checkouts keep git's default push behaviour.
+harden_worktree_push() { # $1 = ticket worktree
+  local wt=$1 branch remote merge push_default
+  [[ -d "$wt" ]] || return 0
+  git -C "$wt" rev-parse --git-dir >/dev/null 2>&1 || return 0
+  branch=$(git -C "$wt" symbolic-ref --quiet --short HEAD 2>/dev/null) || return 0
+  [[ -n "$branch" ]] || return 0
+  remote=$(git -C "$wt" config --local --get "branch.$branch.remote" 2>/dev/null || true)
+  merge=$(git -C "$wt" config --local --get "branch.$branch.merge" 2>/dev/null || true)
+  push_default=$(git -C "$wt" config --worktree --get push.default 2>/dev/null || true)
+  [[ $remote == origin && $merge == "refs/heads/$branch" && $push_default == current ]] && return 0
+  if dry; then
+    info "would keep a bare push in ${wt:t} on $branch (not its upstream base)"
+    return 0
+  fi
+  # Upstream goes in the repository config: git resolves @{upstream} — and with
+  # it `git status` and push.default=simple — from there, ignoring branch
+  # sections in worktree config. Branch names are per ticket, so this claims
+  # only this branch and no other worktree's.
+  git -C "$wt" config --local "branch.$branch.remote" origin >/dev/null 2>&1 || true
+  git -C "$wt" config --local "branch.$branch.merge" "refs/heads/$branch" >/dev/null 2>&1 || true
+  # push.default is read per worktree, so the repo's own checkouts keep git's
+  # default push behaviour instead of gaining this one
+  git -C "$wt" config extensions.worktreeConfig true >/dev/null 2>&1 || true
+  git -C "$wt" config --worktree push.default current >/dev/null 2>&1 || true
+}
+
+# Directories agents may read outside their worktrees: the workspace root, the
+# ticket's own repos, and AGENT_READ_DIRS (comma list in config.env).
+read_roots() { # $1=key
+  local -a roots
+  local d r
+  roots=("$WORKSPACE_ROOT")
+  for d in ${(s:,:)${AGENT_READ_DIRS:-}}; do roots+=("${${d// /}/#\~/$HOME}"); done
+  for r in $(repos_for "$1"); do
+    # a repo under a root is already covered by it
+    for d in $roots; do [[ "$r" == "$d"/* ]] && continue 2; done
+    roots+=("$r")
+  done
+  print -r -- "${(F)roots}"
+}
+
+# Headless agents cannot answer permission prompts (`external_directory` and
+# `doom_loop` default to ask, which a headless run auto-rejects). Pre-authorize
+# reads of the workspace, but confine EDITS to this ticket's own worktrees.
+write_opencode_config() { # $1=primary worktree $2=key, rest: every worktree of the ticket
+  local file="$1/opencode.json" key=$2; shift 2
+  jq -n --arg roots "$(read_roots "$key")" --arg wts "${(F)@}" '
+    ($roots | split("\n") | map(select(. != ""))) as $r
+    | ($wts | split("\n") | map(select(. != ""))) as $w
+    | { "$schema": "https://opencode.ai/config.json",
+        permission: {
+          external_directory: ($r | map({key: (. + "/**"), value: "allow"}) | from_entries),
+          doom_loop: "allow",
+          edit: (($r | map({key: (. + "/**"), value: "deny"}))
+                 + ($w | map({key: (. + "/**"), value: "allow"})) | from_entries)
+        } }' >"$file"
+}
+
+# Tool-level permissions cannot stop bash-based writes (`echo >>` bypasses
+# them), so every agent also runs inside an OS sandbox: read anywhere, write
+# only within the ticket's worktrees, caches and temp dirs.
+# SANDBOX_WRITE_DIRS (comma list in config.env) adds toolchain caches.
+write_sandbox_profile() { # $1=primary worktree, rest: every worktree of the ticket
+  local file="$1/.sandbox.sb" d; shift
+  local -a writable
+  writable=("$@" /private/tmp /private/var/folders /dev "$HOME/Library"
+            "$HOME/.local/share/opencode" "$OC_DIR" "$HOME/.npm" "$HOME/.nuget")
+  for d in ${(s:,:)${SANDBOX_WRITE_DIRS:-}}; do writable+=("${${d// /}/#\~/$HOME}"); done
+  {
+    print '(version 1)'
+    print '(allow default)'
+    print '(deny file-write*)'
+    print '(allow file-write*'
+    for d in $writable; do print -r -- "  (subpath \"$d\")"; done
+    print ')'
+  } >"$file"
+}
+
+# Recreate the per-worktree config files when they are missing: old worktrees
+# predate them, and resume relaunches a worktree that may never have had them.
+ensure_worktree_config() { # $1 = primary worktree path
+  local primary_wt=$1 key=${1:t} w
+  local -a wts
+  wts=($(ticket_worktrees "$key"))
+  # push safety is re-asserted on every touch of a ticket worktree, not just at
+  # creation, so worktrees made before this existed are repaired too
+  for w in $wts; do harden_worktree_push "$w"; done
+  dry && return 0
+  [[ -f "$primary_wt/opencode.json" ]] || write_opencode_config "$primary_wt" "$key" $wts
+  [[ -f "$primary_wt/.sandbox.sb" ]] || write_sandbox_profile "$primary_wt" $wts
+}
+
+# Resolve which repos a ticket's worktrees should be created in. The analysis
+# phase records affected repos in $KEY-repos.txt; when present we limit worktree
+# creation to those repos (primary always included). Fallback: all mapped repos.
+affected_repos_for() { # $1=key, $2=primary repo -> prints repo paths (newline)
+  local key=$1 primary=$2 p m
+  local reposfile="$CONTEXT_DIR/$key-repos.txt"
+  local -a mapped affected
+  mapped=($(repos_for "$key"))
+  (( ${#mapped} )) || mapped=("$primary")
+  if [[ ! -s "$reposfile" ]]; then
+    # no analysis scoping yet → all mapped repos
+    print -r -- "${(F)mapped}"
+    return 0
+  fi
+  # primary always gets a worktree (context + logs live there)
+  affected=("$primary")
+  while IFS= read -r p; do
+    p=${p%$'\r'}
+    [[ -z "$p" ]] && continue
+    p=$(resolve_repo "$p")
+    for m in $mapped; do
+      [[ "$m" == "$p" && "$m" != "$primary" ]] && affected+=("$m")
+    done
+  done <"$reposfile"
+  affected=(${(u)affected})
+  print -r -- "${(F)affected}"
+}
+
+# The ref new ticket branches are cut from — never whatever HEAD happens to be.
+# BASE_BRANCH (config.env) names it; otherwise the first of dev, main, master.
+base_ref() { # $1=repo
+  local candidate
+  for candidate in ${BASE_BRANCH:+origin/$BASE_BRANCH} ${BASE_BRANCH:-} \
+                   origin/dev dev origin/main main origin/master master; do
+    git -C "$1" rev-parse --verify --quiet "$candidate" >/dev/null && { print -r -- "$candidate"; return 0; }
+  done
+  print HEAD
+}
+
+# Run opencode headlessly in a worktree, inside the sandbox, and record its pid
+# and outcome. The wrapper subshell is the only writer of the agent's pid, so
+# the app never sees the wrapper's own pid.
+# $1=key $2=worktree $3=mode $4=session db $5=launch|resume|unpause, rest: `opencode run` args
+spawn_agent() {
+  local key=$1 wt=$2 mode=$3 db=$4 how=$5; shift 5
+  (
+    set +e
+    cd "$wt" 2>>"$wt/.agent.log" || exit 1
+    # unset desktop-app server auth (it breaks headless runs) and isolate only
+    # the session DB; provider credentials stay in the normal OpenCode dirs
+    sandbox-exec -f "$wt/.sandbox.sb" \
+      env -u OPENCODE_SERVER_PASSWORD -u OPENCODE_SERVER_USERNAME \
+      OPENCODE_DB="$db" \
+      opencode run "$@" >>"$wt/.agent.log" 2>&1 &
+    local child=$!
+    case "$how" in
+      resume)  agent_launched "$key" "$child" "$mode" resume ;;
+      unpause) agent_resumed "$key" "$child" ;;
+      *)       agent_launched "$key" "$child" "$mode" ;;
+    esac
+    wait $child
+    record_agent_finish "$key" "$wt" "$mode" $?
+  ) &
+}
+
+launch_agent() { # $1=key $2=primary repo $3=mode $4=prompt override
+  local key=$1 repo=$2 mode=${3:-implement}
+  local prompt_override=${4:-}
+  local r w b wt2 branch
+  # Worktree policy:
+  #  - analyze: only the primary worktree is needed — analysis is read-only, so
+  #    it writes analysis.md/repos.txt in the primary and READS every repo from
+  #    its main checkout.
+  #  - prompt: runs where the ticket already lives; a one-off instruction does
+  #    not provision worktrees across every affected repo.
+  #  - implement/test: only repos the analysis flagged for changes (primary kept).
+  local -a repos wts
+  case "$mode" in
+    analyze) repos=("$repo") ;;
+    prompt)
+      repos=("$repo")
+      for r in $(repos_for "$key"); do
+        [[ "$r" != "$repo" && -d "$r/.worktrees/$key" ]] && repos+=("$r")
+      done
+      ;;
+    *) repos=("${(@f)$(affected_repos_for "$key" "$repo")}") ;;
+  esac
+  for r in $repos; do
+    [[ -d "$r" ]] || { info "skip missing repo $r"; continue }
+    wt2="$r/.worktrees/$key"
+    if [[ ! -d "$wt2" ]]; then
+      if dry; then info "would create worktree $wt2"; continue; fi
+      # best-effort refresh of the base branch
+      for b in ${BASE_BRANCH:-} dev main master; do
+        git -C "$r" fetch origin "$b" >/dev/null 2>&1 && break
+      done
+      mkdir -p "$r/.worktrees"
+      branch="$(branch_prefix "$key")/$key"
+      git -C "$r" worktree add "$wt2" -b "$branch" "$(base_ref "$r")" >/dev/null 2>&1 \
+        || git -C "$r" worktree add "$wt2" --checkout "$branch" >/dev/null 2>&1 \
+        || { info "could not create worktree in $r"; continue }
+    fi
+    # not just on creation: a worktree from an older run may still track the base
+    # it was cut from, and a bare `git push` would land on that base
+    harden_worktree_push "$wt2"
+    wts+=("$wt2")
+  done
+  if dry; then info "would start agent for $key (mode $mode)"; return 0; fi
+  local wt="$repo/.worktrees/$key"
+  [[ -d "$wt" ]] || wt="${wts[1]:-}"
+  [[ -d "$wt" ]] || die "no worktree could be prepared for $key"
+
+  # ticket context lives only in the primary worktree
+  copy_context "$key" "$wt"
+  [[ -f "$wt/opencode.json" ]] || write_opencode_config "$wt" "$key" $wts
+  # rewritten on every launch: the set of worktrees can grow after analysis
+  write_sandbox_profile "$wt" $wts
+
+  local prompt
+  if [[ -n "$prompt_override" ]]; then
+    prompt=$prompt_override
+  else
+    local template=$AGENT_PROMPT
+    case "$mode" in
+      analyze)
+        template=$ANALYZE_PROMPT
+        is_analysis_type "$(issue_type_for "$key")" && template=${ANALYSIS_PROMPT:-$ANALYZE_PROMPT}
+        ;;
+      test) template=$TEST_PROMPT ;;
+    esac
+    prompt=${template//\$KEY/$key}
+  fi
+  # neutral multi-repo facts — no encouragement either way
+  local wtlist=""
+  for w in $wts; do wtlist+=$'\n'"- $w"; done
+  prompt+=$'\n\nAll worktrees prepared for this ticket (edit only within these directories). Primary: '"$wt"$'\nAll:'"${wtlist}"
+  # Point the agent at the instruction files. A worktree is its own project
+  # root, so opencode does not load an AGENTS.md that is untracked in the repo
+  # or lives above it in the workspace root.
+  local inst=""
+  for r in $(repos_for "$key"); do
+    if [[ -f "$r/AGENTS.md" ]]; then
+      inst+=$'\n- Repo instructions: '"$r/AGENTS.md"' (read before coding in that repo)'
+    fi
+  done
+  if [[ -f "$WORKSPACE_ROOT/AGENTS.md" ]]; then
+    inst+=$'\n- Workspace instructions: '"$WORKSPACE_ROOT/AGENTS.md"
+  fi
+  if [[ -d "$WORKSPACE_ROOT/.agents/skills" ]]; then
+    inst+=$'\n- Workspace skills: '"$WORKSPACE_ROOT/.agents/skills/"
+  fi
+  if [[ -n "$inst" ]]; then
+    prompt+=$'\n\nRead these instruction files where relevant before acting:'"$inst"
+  fi
+  # ask-the-user protocol: a headless run has no interactive question tool, so
+  # when the agent hits a genuine fork it writes a question file and stops. The
+  # app surfaces it and `handzoff answer` resumes this same session with the reply.
+  prompt+=$'\n\nIf you reach a decision that materially changes the outcome and you cannot resolve it from the ticket, the analysis, or the code (for example two valid product/UX directions, ambiguous acceptance criteria, or a destructive choice), STOP and ask the user instead of guessing. Write a JSON file named '"$key"'-question.json in the repository root (your current directory) with exactly this shape, then end your turn immediately without making any further edits or writing any other files:\n'"$QUESTION_SHAPE"'\nThe user will answer and you will be resumed with their answer in this same session. Do not ask about anything you can reasonably decide yourself.'
+  local -a model_args
+  [[ -n "${AGENT_MODEL:-}" ]] && model_args=(-m "$AGENT_MODEL")
+
+  info "starting agent for $key in $wt"
+  mkdir -p "${OC_DB:h}"
+  spawn_agent "$key" "$wt" "$mode" "$OC_DB" launch $model_args "$prompt"
+}
+
+# Resume a ticket's existing session headlessly with a follow-up message (used
+# to deliver the user's answer to a question).
+launch_resume() { # $1=key $2=message $3=mode
+  local key=$1 msg=$2 mode=${3:-implement}
+  local wt rec sid db
+  wt=$(ticket_worktree "$key") || die "no worktree for $key"
+  rec=$(session_refresh "$key") || die "no worktree for $key"
+  sid=$(rec_field "$rec" sessionId)
+  db=$(rec_field "$rec" db)
+  [[ -n "$sid" ]] || die "no session to resume for $key"
+  ensure_worktree_config "$wt"
+  if dry; then info "would resume $key session $sid in $wt"; return 0; fi
+  # resume with the session's recorded model; forcing AGENT_MODEL here would
+  # switch models mid-thread when the question came from the desktop/T3 store
+  info "resuming agent for $key in $wt"
+  spawn_agent "$key" "$wt" "$mode" "${db:-$OC_DB}" resume -s "$sid" "$msg"
+}
+
+# Start an agent for every ticket with context that has not been handled yet,
+# at most MAX_PARALLEL at a time.
+cmd_work() {
+  local launched=0 key repo pid alive d mode
+  local -a pids
+  for d in "$CONTEXT_DIR"/*(N/); do
+    key=${d:t}
+    grep -qxF "$key" "$PROCESSED" && continue
+    repo=$(repo_for "$key")
+    [[ -n "$repo" && -d "$repo" ]] || continue
+    mode=implement
+    is_analysis_type "$(issue_type_for "$key")" && mode=analyze
+    if dry; then info "would start agent for $key in $repo (mode $mode)"; continue; fi
+    echo "$key" >>"$PROCESSED"
+    launch_agent "$key" "$repo" "$mode"
+    pids+=($!)
+    launched=$((launched + 1))
+    while true; do
+      alive=0
+      for pid in $pids; do kill -0 $pid 2>/dev/null && alive=$((alive + 1)); done
+      (( alive < ${MAX_PARALLEL:-3} )) && break
+      sleep 10
+    done
+  done
+  if (( ! launched )) && ! dry; then info "no unprocessed tickets"; fi
+}
+
+# Start a single-ticket agent run. $1=key $2=mode [$3=prompt]
+cmd_start() {
+  local key=$1 mode=$2 repo
+  repo=$(repo_for "$key")
+  [[ -n "$repo" ]] || die "no repo mapping for $key (add project ${key%%-*} to REPO_MAP)"
+  refresh_contexts
+  ensure_context "$key"
+  launch_agent "$key" "$repo" "$mode" "${3:-}"
+}
+
+mark_processed() { dry || grep -qxF "$1" "$PROCESSED" || echo "$1" >>"$PROCESSED"; }
+
+open_in_terminal() { # $1=shell command
+  dry && return 0
+  osascript -e 'tell application "Terminal" to activate' \
+            -e 'tell application "Terminal" to do script "'"$1"'"' >/dev/null 2>&1 \
+    || die "could not open Terminal"
+}
+
+# Session of a ticket that can be continued: sets sid, wt and db, or dies.
+live_session() { # $1=key
+  local rec
+  rec=$(session_refresh "$1") || die "no worktree for $1 — run analyze/implement first"
+  sid=$(rec_field "$rec" sessionId)
+  wt=$(rec_field "$rec" worktree)
+  db=$(rec_field "$rec" db)
+  db=${db:-$OC_DB}
+  if [[ -z "$sid" || "$(rec_field "$rec" stale)" == "true" || ! -d "$wt" ]]; then
+    die "no live session for $1 — start a fresh analyze/implement"
+  fi
+}
+
+# Markdown transcript of an opencode session's messages (JSON on stdin).
+transcript_markdown() {
+  jq -r '
+    [ .[]
+      | { role: (.info.role // ""),
+          body: ([ .parts[]?
+                   | if .type == "text" and (.text // "") != "" then .text
+                     elif .type == "tool" then "`\(.tool // "")` → \((.state.result // {}) | tojson | .[0:200])"
+                     elif .type == "reasoning" and (.text // "") != "" then "_\(.text)_"
+                     else empty end ] | join("\n")) }
+      | select(.body | test("\\S"))
+      | (if .role == "user" then "### User"
+         elif .role == "assistant" then "### Assistant"
+         else "### " + .role end), .body
+    ] | join("\n\n")'
+}
+
+case "${1:-run}" in
+  _contract-fixtures)
+    # internal: drives every shared-file writer through each state the app
+    # must decode. Used only by tests/contract/run.sh against a scratch HANDZOFF_HOME.
+    [[ "$STATE_DIR" == /tmp/* || "$STATE_DIR" == /private/* || "$STATE_DIR" == /var/folders/* ]] \
+      || die "_contract-fixtures only runs against a temporary HANDZOFF_HOME"
+    agent_launched ABC-RUN 101 implement
+    agent_launched ABC-ANALYZED 202 analyze; agent_succeeded ABC-ANALYZED 0 0 ""
+    agent_launched ABC-PASS 103 test; agent_succeeded ABC-PASS 0 2 pass
+    agent_launched ABC-INCONCLUSIVE 104 test; agent_succeeded ABC-INCONCLUSIVE 0 1 inconclusive
+    agent_launched ABC-FAILED 105 implement
+    agent_failed ABC-FAILED 1 0 implementation 'build failed: "MyType" not found in C:\src' ""
+    agent_launched ABC-TESTFAIL 106 test; agent_failed ABC-TESTFAIL 1 2 testing "tests failed (see ABC-TESTFAIL-test-report.md)" fail
+    agent_launched ABC-PAUSED 107 implement; agent_paused ABC-PAUSED
+    agent_launched ABC-RESUMED 108 implement; agent_paused ABC-RESUMED; agent_resumed ABC-RESUMED 208
+    agent_launched ABC-WAITING 109 prompt resume; agent_waiting ABC-WAITING true
+    agent_launched ABC-ANSWERED 110 implement; agent_waiting ABC-ANSWERED true; agent_waiting ABC-ANSWERED false
+    agent_launched ABC-FORGOTTEN 111 implement; agent_forget ABC-FORGOTTEN
+    session_record_set ABC-ANALYZED ses_fresh /repo/.worktrees/ABC-ANALYZED false "$OC_DB"
+    session_record_set ABC-OLD ses_stale /repo/.worktrees/ABC-OLD true ""
+    print -r -- "$QUESTION_SHAPE" >"$STATE_DIR/question.json"
+    # the same sample reports are read by the app's TestVerdict
+    samples=(
+      $'# Report\n\nVerdict: PASS\n'
+      $'Result: FAIL\nthe login test asserts the wrong title\n'
+      $'Verdict: FAIL\nPlaywright could not run in this sandbox\n'
+      $'first PASS then\nfinal: INCONCLUSIVE\n'
+      $'passed everything, probably\n'
+      $'pass: 3, fail: 0\nVerdict: pass\n'
+      $'Verdict: FAIL\nthe setup failed on CI\n'
+    )
+    echo '[]' >"$STATE_DIR/verdicts.json"
+    for sample in $samples; do
+      print -rn -- "$sample" >"$STATE_DIR/report.md"
+      jq --arg r "$sample" --arg v "$(report_verdict "$STATE_DIR/report.md")" '. + [{report:$r, verdict:$v}]' \
+        "$STATE_DIR/verdicts.json" >"$STATE_DIR/verdicts.tmp" && mv "$STATE_DIR/verdicts.tmp" "$STATE_DIR/verdicts.json"
+    done
+    # the EXIT trap turns stderr + exit code into script-status.json
+    print -r -- 'jira: "401" from C:\api' >&2
+    exit 3
+    ;;
+  check) cmd_check ;;
+  fetch) cmd_fetch ;;
+  work)  cmd_work ;;
+  run)
+    # single-instance lock so watch and manual runs don't collide. The lock
+    # records its PID: a run that was killed must not block every later run.
+    if ! mkdir "$STATE_DIR/lock" 2>/dev/null; then
+      holder=$(cat "$STATE_DIR/lock/pid" 2>/dev/null || true)
+      if [[ -n "$holder" ]] && kill -0 "$holder" 2>/dev/null; then
+        info "another run in progress (pid $holder), exiting"; exit 0
+      fi
+      info "taking over a stale run lock${holder:+ left by pid $holder}"
+    fi
+    echo $$ >"$STATE_DIR/lock/pid"
+    # keep script_finish: replacing the EXIT trap would drop the status file
+    trap 'code=$?; rm -rf "$STATE_DIR/lock"; (exit $code); script_finish' EXIT
+    cmd_fetch
+    cmd_work
+    ;;
+  watch)
+    while true; do
+      "$0" run || true
+      sleep "${POLL_INTERVAL:-300}"
+    done
+    ;;
+  retry)
+    require_key retry "${2:-}"
+    sed -i '' "/^${2}$/d" "$PROCESSED"
+    cmd_work
+    ;;
+  refetch)
+    require_key refetch "${2:-}"
+    refetch_ticket "$2"
+    ;;
+  analyze)
+    require_key analyze "${2:-}"
+    cmd_start "$2" analyze
+    ;;
+  implement|test)
+    require_key "$1" "${2:-}"
+    refuse_analysis "$2"
+    [[ $1 == implement ]] && mark_processed "$2"
+    cmd_start "$2" "$1"
+    ;;
+  prompt)
+    require_key prompt "${2:-}" PROMPT
+    [[ -n "${3:-}" ]] || die "usage: handzoff prompt TICKET-KEY PROMPT"
+    mark_processed "$2"
+    cmd_start "$2" prompt "$3"
+    ;;
+  answer)
+    require_key answer "${2:-}" ANSWER
+    [[ -n "${3:-}" ]] || die "usage: handzoff answer TICKET-KEY ANSWER"
+    key=$2
+    qfile="$CONTEXT_DIR/$key-question.json"
+    [[ -f "$qfile" ]] || die "no pending question for $key"
+    mode=$(agent_field "$key" mode)
+    # Find the session before removing the question. Desktop/T3 sessions live
+    # in the default OpenCode store; a failed resume must not lose the prompt.
+    rec=$(session_refresh "$key") || die "no worktree for $key — question kept"
+    [[ -n "$(rec_field "$rec" sessionId)" ]] \
+      || die "no session to resume for $key — question kept; start a fresh analyze/implement"
+    if ! dry; then
+      rm -f "$qfile"
+      for wt in $(ticket_worktrees "$key"); do rm -f "$wt/$key-question.json"; done
+      agent_waiting "$key" false
+    fi
+    launch_resume "$key" "The user answered your question: $3
+
+Continue working on ticket $key from where you left off. Do not ask again unless a new decision genuinely requires it." "${mode:-implement}"
+    info "answer sent for $key; agent resumed"
+    ;;
+  pause)
+    require_key pause "${2:-}"
+    key=$2
+    apid=$(agent_field "$key" pid)
+    [[ -n "$apid" ]] || die "no agent recorded for $key"
+    # mark paused BEFORE killing: the launch wrapper's `wait` returns on the
+    # TERM, and record_agent_finish must recognise this as a pause, not a failure
+    agent_paused "$key"
+    # SIGSTOP on an in-flight LLM stream wedges the process on resume, so
+    # pause = graceful kill: opencode persists its session, we relaunch later
+    signal_tree "$apid" TERM
+    sleep 2
+    if kill -0 "$apid" 2>/dev/null; then signal_tree "$apid" KILL; fi
+    info "paused $key (session retained)"
+    ;;
+  resume)
+    require_key resume "${2:-}"
+    key=$2
+    wt=$(ticket_worktree "$key") || die "no worktree found for $key"
+    ensure_worktree_config "$wt"
+    mode=$(agent_field "$key" mode)
+    rec=$(session_refresh "$key" 2>/dev/null || true)
+    sid=$(rec_field "$rec" sessionId)
+    db=$(rec_field "$rec" db)
+    model_args=()
+    [[ -n "${AGENT_MODEL:-}" ]] && model_args=(-m "$AGENT_MODEL")
+    resume_args=(--continue)
+    [[ -n "$sid" ]] && resume_args=(-s "$sid")
+    if dry; then info "would resume $key in $wt"; exit 0; fi
+    spawn_agent "$key" "$wt" "${mode:-implement}" "${db:-$OC_DB}" unpause \
+      $model_args $resume_args "Continue your previous work on ticket $key."
+    info "resumed $key"
+    ;;
+  tui)
+    require_key tui "${2:-}"
+    wt=$(ticket_worktree "$2") || die "no worktree yet for $2 (analyze/implement first)"
+    ensure_worktree_config "$wt"
+    rec=$(session_refresh "$2" 2>/dev/null || true)
+    db=$(rec_field "$rec" db)
+    open_in_terminal "cd '$wt' && exec env -u OPENCODE_SERVER_PASSWORD -u OPENCODE_SERVER_USERNAME OPENCODE_DB='${db:-$OC_DB}' opencode"
+    info "opened opencode TUI for $2 in $wt"
+    ;;
+  session)
+    require_key session "${2:-}"
+    session_refresh "$2"
+    ;;
+  continue)
+    require_key continue "${2:-}"
+    live_session "$2"
+    ensure_worktree_config "$wt"
+    open_in_terminal "cd '$wt' && exec env -u OPENCODE_SERVER_PASSWORD -u OPENCODE_SERVER_USERNAME OPENCODE_DB='$db' opencode run -s '$sid'"
+    info "resuming $2 session $sid"
+    ;;
+  history)
+    require_key history "${2:-}"
+    live_session "$2"
+    base=$(serve_start "$wt" "$db")
+    [[ -n "$base" ]] || die "could not start opencode serve"
+    messages=$(curl -sf "$base/session/$sid/message") \
+      || die "session $sid no longer exists (stale)"
+    # a readable markdown transcript in the central context dir
+    out="$CONTEXT_DIR/$2-transcript.md"
+    transcript_markdown <<<"$messages" >"$out" || die "could not write the transcript for $2"
+    info "transcript written to $out"
+    ;;
+  html)
+    require_key html "${2:-}"
+    analysis_md="$CONTEXT_DIR/$2-analysis.md"
+    # an analysis from before the shared context copy only exists in a worktree
+    if [[ ! -f "$analysis_md" ]]; then
+      for wt in $(ticket_worktrees "$2"); do
+        if [[ -f "$wt/$2-analysis.md" ]]; then analysis_md="$wt/$2-analysis.md"; break; fi
+      done
+    fi
+    [[ -f "$analysis_md" ]] || die "no analysis for $2 — run analyze first"
+    render_html "$analysis_md" || die "could not render $analysis_md as HTML"
+    print -r -- "${analysis_md:r}.html"
+    ;;
+  rm-worktrees)
+    require_key rm-worktrees "${2:-}"
+    for repo in $(repos_for "$2"); do
+      wt="$repo/.worktrees/$2"
+      [[ -d "$wt" ]] || continue
+      if dry; then info "would remove worktree $wt"; continue; fi
+      git -C "$repo" worktree remove --force "$wt" 2>/dev/null || rm -rf "$wt"
+      info "removed worktree $wt"
+    done
+    # drop stale agent state so the ticket stops showing working/failed
+    dry || agent_forget "$2"
+    ;;
+  archive)
+    require_key archive "${2:-}"
+    for repo in $(repos_for "$2"); do
+      wt="$repo/.worktrees/$2"
+      [[ -d "$wt" ]] || continue
+      if dry; then info "would archive $wt"; continue; fi
+      # preserve uncommitted tracked work before tearing down
+      if [[ -n "$(git -C "$wt" status --porcelain -uno)" ]]; then
+        git -C "$wt" add -u >/dev/null 2>&1 || true
+        git -C "$wt" commit -m "archive: $2 (auto-commit before worktree removal)" >/dev/null 2>&1 || true
+      fi
+      branch=$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null)
+      git -C "$repo" worktree remove --force "$wt" 2>/dev/null || true
+      [[ -n "$branch" ]] && git -C "$repo" branch -m "$branch" "archive/$2" 2>/dev/null || true
+      printf '%s' "$branch" >"$CONTEXT_DIR/$2.${repo:t}.branch"
+      info "archived $branch -> archive/$2 ($repo)"
+    done
+    ;;
+  unarchive)
+    require_key unarchive "${2:-}"
+    for repo in $(repos_for "$2"); do
+      meta="$CONTEXT_DIR/$2.${repo:t}.branch"
+      orig="feat/$2"
+      [[ -s "$meta" ]] && orig=$(<"$meta")
+      if dry; then info "would restore $orig in $repo"; continue; fi
+      if git -C "$repo" show-ref --verify --quiet "refs/heads/archive/$2"; then
+        git -C "$repo" branch -m "archive/$2" "$orig"
+      fi
+      if ! git -C "$repo" show-ref --verify --quiet "refs/heads/$orig"; then
+        info "branch $orig missing in $repo"
+        continue
+      fi
+      if [[ ! -d "$repo/.worktrees/$2" ]]; then
+        git -C "$repo" worktree add "$repo/.worktrees/$2" "$orig" >/dev/null 2>&1 \
+          && info "restored worktree for $2 ($repo)"
+      fi
+      harden_worktree_push "$repo/.worktrees/$2"
+    done
+    ;;
+  dedupe-all)
+    for d in "$CONTEXT_DIR"/*(N/); do dedupe_context "$d"; done
+    for p in ${(k)REPO_MAP}; do
+      for repo in $(repos_for "$p-0"); do
+        # only the ticket context copy — never the checked-out source tree
+        for d in "$repo"/.worktrees/*(N/); do dedupe_context "$d/${d:t}"; done
+      done
+    done
+    ;;
+  *) die "unknown command: $1 (try: handzoff help)" ;;
+esac

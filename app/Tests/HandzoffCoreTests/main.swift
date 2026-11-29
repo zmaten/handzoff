@@ -1,0 +1,781 @@
+import Foundation
+import HandzoffCore
+
+// Minimal assertion harness — no Swift Testing dependency. Prints PASS/FAIL per
+// check and exits non-zero on any failure. Run via ./test.sh.
+// Single-threaded test harness — the mutable counters are safe by construction,
+// so we opt out of Swift 6's concurrency checks for them.
+final class T {
+    nonisolated(unsafe) static var failures = 0
+    nonisolated(unsafe) static var passed = 0
+}
+
+func check(_ condition: Bool, _ name: String, file: String = #file, line: Int = #line) {
+    if condition {
+        T.passed += 1
+    } else {
+        T.failures += 1
+        print("FAIL: \(name) (\(file):\(line))")
+    }
+}
+
+func checkEqual<T: Equatable>(_ a: T, _ b: T, _ name: String, file: String = #file, line: Int = #line) {
+    check(a == b, "\(name): \(a) == \(b)", file: file, line: line)
+}
+
+// ---- Config tests ----
+func testConfig() {
+    checkEqual(Config.expand("https://${JIRA_DOMAIN}", vars: ["JIRA_DOMAIN": "example.atlassian.net"]),
+               "https://example.atlassian.net", "expand ${VAR}")
+    checkEqual(Config.expand("${JIRA_CREDS_FILE:-$HOME/src/x}", vars: [:]),
+               NSHomeDirectory() + "/src/x", "expand ${VAR:-default}")
+    checkEqual(Config.expand("${A:-fallback}", vars: ["A": "real"]), "real", "fallback only when unset")
+    checkEqual(Config.expand("$HOME/state"), NSHomeDirectory() + "/state", "expand plain $HOME")
+    checkEqual(Config.expand("~/x"), NSHomeDirectory() + "/x", "expand tilde")
+
+    // regression: self-referential value must not loop forever
+    let selfRef = Config.expand("${JIRA_CREDS_FILE:-$HOME/def}",
+                                vars: ["JIRA_CREDS_FILE": "${JIRA_CREDS_FILE:-$HOME/def}"])
+    check(!selfRef.isEmpty, "no infinite loop on self-reference")
+
+    // repo list splitting + missing dir drop
+    var c = Config()
+    let existing = NSTemporaryDirectory() + "handzoff-test-repo-\(UUID().uuidString)"
+    try! FileManager.default.createDirectory(atPath: existing, withIntermediateDirectories: true)
+    c.repoMap["P1"] = "\(existing),/definitely/not/here"
+    let repos = c.repos(for: "P1-123")
+    checkEqual(repos.first, existing, "repo list first")
+    checkEqual(repos.count, 1, "missing dir dropped")
+    try? FileManager.default.removeItem(atPath: existing)
+
+    // root-relative repo names resolve against workspaceRoot
+    var c2 = Config()
+    let root = NSTemporaryDirectory() + "handzoff-test-root-\(UUID().uuidString)"
+    try! FileManager.default.createDirectory(atPath: root + "/MyRepo", withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: root) }
+    c2.workspaceRoot = root
+    c2.repoMap["P1"] = "MyRepo,MissingDir"
+    let repos2 = c2.repos(for: "P1-1")
+    checkEqual(repos2.first, root + "/MyRepo", "root-relative resolved")
+    checkEqual(repos2.count, 1, "root-relative missing dropped")
+}
+
+// ---- TicketState tests ----
+func testTicketState() {
+    // hue is the tone: who must act next, never the individual stage
+    checkEqual(TicketState.failed.tone, .error, "failed is the error tone")
+    checkEqual(TicketState.inconclusive.tone, .warning, "inconclusive is the warning tone")
+    checkEqual(TicketState.needsInput.tone, .attention, "needsInput is attention")
+    checkEqual(TicketState.needsReview.tone, .attention, "needsReview is attention")
+    checkEqual(TicketState.analyzing.tone, .running, "analyzing is running")
+    checkEqual(TicketState.implementing.tone, .running, "implementing is running")
+    checkEqual(TicketState.testing.tone, .running, "testing is running")
+    checkEqual(TicketState.analyzed.tone, .attention, "analyzed is attention: parked on you")
+    checkEqual(TicketState.paused.tone, .attention, "paused is attention: you must resume it")
+    checkEqual(TicketState.new.tone, .queued, "new is queued")
+    checkEqual(TicketState.idle.tone, .queued, "queued is queued")
+    checkEqual(TicketState.tested.tone, .complete, "tested is complete")
+    checkEqual(TicketState.settled.tone, .complete, "settled is complete")
+
+    // the meter's phase segments follow the pipeline position
+    checkEqual(PhaseSegments(progress: TicketState.progress(for: .idle)), PhaseSegments(done: 0, active: nil), "idle: no segment")
+    checkEqual(PhaseSegments(progress: TicketState.progress(for: .analyzing)), PhaseSegments(done: 0, active: 0), "analyzing: analyse running")
+    checkEqual(PhaseSegments(progress: TicketState.progress(for: .analyzed)), PhaseSegments(done: 1, active: nil), "analyzed: analyse done")
+    checkEqual(PhaseSegments(progress: TicketState.progress(for: .implementing)), PhaseSegments(done: 1, active: 1), "implementing")
+    checkEqual(PhaseSegments(progress: TicketState.progress(for: .needsReview)), PhaseSegments(done: 2, active: nil), "review: two done")
+    checkEqual(PhaseSegments(progress: TicketState.progress(for: .testing)), PhaseSegments(done: 2, active: 2), "testing")
+    checkEqual(PhaseSegments(progress: TicketState.progress(for: .tested)), PhaseSegments(done: 3, active: nil), "tested: all done")
+    checkEqual(PhaseSegments(progress: TicketState.progress(for: .failed, phase: .analysis)), PhaseSegments(done: 0, active: 0), "failed in analysis")
+    checkEqual(PhaseSegments(progress: TicketState.progress(for: .paused, mode: "test")), PhaseSegments(done: 2, active: 2), "paused in testing")
+
+    // every state belongs to exactly one tone, and every tone is used
+    let tones = TicketState.allCases.map(\.tone)
+    checkEqual(tones.count, TicketState.allCases.count, "every state has a tone")
+    checkEqual(Set(tones), Set(StateTone.allCases), "every tone is used")
+    checkEqual(tones.filter { $0 == .error }.count, 1, "one error tone state")
+    checkEqual(tones.filter { $0 == .warning }.count, 1, "one warning tone state")
+    checkEqual(tones.filter { $0 == .attention }.count, 4, "four attention states")
+    checkEqual(tones.filter { $0 == .running }.count, 3, "three running states")
+    checkEqual(tones.filter { $0 == .queued }.count, 2, "two queued states")
+    checkEqual(tones.filter { $0 == .complete }.count, 2, "two complete states")
+
+    // queued means nothing has started, so it can never sit past the origin —
+    // a grey row on the board always has an empty pipeline
+    for st in TicketState.allCases where st.tone == .queued {
+        checkEqual(TicketState.progress(for: st), 0, "queued states sit at position zero")
+    }
+
+    // the call-to-action block is exactly the error/attention tones, and every
+    // member of it sorts above every row that does not need a human
+    for st in TicketState.allCases {
+        checkEqual(st.needsYou, st.tone == .error || st.tone == .warning || st.tone == .attention,
+                   "needsYou matches the tone table: \(st.label)")
+    }
+    let actionRanks = TicketState.allCases.filter { $0.needsYou }.map(\.displayRank)
+    let restRanks = TicketState.allCases.filter { !$0.needsYou }.map(\.displayRank)
+    checkEqual(actionRanks.max()! < restRanks.min()!, true,
+               "every call-to-action row ranks above every pipeline row")
+
+    // exact board order inside a group
+    let board = TicketState.allCases.sorted { $0.displayRank < $1.displayRank }
+    checkEqual(board, [.failed, .inconclusive, .needsInput, .needsReview, .analyzed, .paused,
+                       .tested, .testing, .implementing, .analyzing, .new, .idle, .settled],
+               "board order: needs-you block, then the pipeline backwards")
+
+    // the progress line reports pipeline position, monotonically
+    let pipeline: [TicketState] = [.new, .analyzing, .analyzed, .implementing,
+                                   .needsReview, .testing, .tested]
+    let positions = pipeline.map { TicketState.progress(for: $0) }
+    checkEqual(positions, [0, 0.25, 0.4, 0.55, 0.7, 0.85, 1.0], "pipeline positions")
+    for i in 1..<positions.count {
+        check(positions[i] > positions[i - 1], "position increases along the pipeline")
+    }
+    checkEqual(TicketState.progress(for: .idle), 0, "queued has no progress")
+    checkEqual(TicketState.progress(for: .settled), 0, "settled has no progress line")
+
+    // interrupted runs sit where they stopped, not at a fixed 75%/100%
+    checkEqual(TicketState.progress(for: .paused, mode: "analyze"), 0.25, "paused in analysis")
+    checkEqual(TicketState.progress(for: .paused, mode: "test"), 0.85, "paused in testing")
+    checkEqual(TicketState.progress(for: .paused, mode: nil), 0.55, "paused falls back to implementation")
+    checkEqual(TicketState.progress(for: .needsInput, mode: "analyze"), 0.25, "question in analysis")
+    checkEqual(TicketState.progress(for: .failed, mode: "implement", phase: .analysis), 0.25, "failed during analysis")
+    checkEqual(TicketState.progress(for: .failed, mode: "test", phase: .testing), 0.85, "failed during testing")
+    checkEqual(TicketState.progress(for: .failed, mode: "test", phase: nil), 0.85, "failed falls back to its mode")
+
+    checkEqual(TicketState.needsReview.label, "needs review", "label needs review")
+    checkEqual(TicketState.needsInput.label, "needs input", "label needs input")
+    checkEqual(TicketState.tested.label, "tested", "label tested")
+    checkEqual(TicketState.failed.label, "failed", "label failed")
+
+    check(TicketState.failed.rawValue < TicketState.needsInput.rawValue, "sort: failed < needsInput")
+    check(TicketState.needsInput.rawValue < TicketState.needsReview.rawValue, "sort: needsInput < needsReview")
+
+    check(TicketState.failed.rawValue < TicketState.needsReview.rawValue, "sort: failed < needsReview")
+    check(TicketState.needsReview.rawValue < TicketState.implementing.rawValue, "sort: needsReview < implementing")
+    check(TicketState.implementing.rawValue < TicketState.testing.rawValue, "sort: implementing < testing")
+    check(TicketState.testing.rawValue < TicketState.analyzed.rawValue, "sort: testing < analyzed")
+    check(TicketState.implementing.rawValue < TicketState.analyzed.rawValue, "sort: implementing < analyzed")
+    check(TicketState.analyzed.rawValue < TicketState.analyzing.rawValue, "sort: analyzed < analyzing")
+    check(TicketState.analyzing.rawValue < TicketState.paused.rawValue, "sort: analyzing < paused")
+    check(TicketState.paused.rawValue < TicketState.new.rawValue, "sort: paused < new")
+    check(TicketState.new.rawValue < TicketState.idle.rawValue, "sort: new < idle")
+    check(TicketState.new.rawValue < TicketState.tested.rawValue, "sort: new < tested")
+    check(TicketState.tested.rawValue < TicketState.idle.rawValue, "sort: tested < idle")
+}
+
+// ---- AgentsFile decode tests ----
+private func writeTemp(_ json: String) -> String {
+    let dir = NSTemporaryDirectory() + "handzoff-agents-\(UUID().uuidString)"
+    try! FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    try! json.write(toFile: dir + "/agents.json", atomically: true, encoding: .utf8)
+    return dir
+}
+
+func testAgentsDecode() {
+    let v2 = writeTemp("""
+    {"ABC-1": {"pid": 10, "exit": null, "files": 0, "mode": "analyze",
+               "paused": false, "errorPhase": null, "errorMessage": null},
+     "ABC-2": {"pid": 11, "exit": 1, "files": 0, "mode": "implement",
+               "errorPhase": "implementation", "errorMessage": "boom"}}
+    """)
+    defer { try? FileManager.default.removeItem(atPath: v2) }
+    let file = AgentsFile.load(from: v2)
+    checkEqual(file.entries.count, 2, "v2 decode count")
+    checkEqual(file.entries["ABC-1"]?.mode, "analyze", "v2 mode")
+    checkEqual(file.entries["ABC-2"]?.errorPhase, .implementation, "v2 errorPhase")
+    checkEqual(file.entries["ABC-2"]?.errorMessage, "boom", "v2 errorMessage")
+
+    let partial = writeTemp(#"{"ABC-1": {"pid": 5}}"#)
+    defer { try? FileManager.default.removeItem(atPath: partial) }
+    let p = AgentsFile.load(from: partial)
+    check(p.entries["ABC-1"]?.exit == nil, "partial exit nil")
+
+    let missing = NSTemporaryDirectory() + "handzoff-noagents-\(UUID().uuidString)"
+    defer { try? FileManager.default.removeItem(atPath: missing) }
+    check(AgentsFile.load(from: missing).entries.isEmpty, "missing file empty")
+}
+
+// ---- AgentQuestion decode tests ----
+func testQuestion() {
+    let json = """
+    {"header":"Pick a direction","question":"Do A or B?",
+     "options":[{"label":"A","description":"do a"},{"label":"B","description":"do b"}],
+     "multiple":true,"custom":true}
+    """
+    let dir = NSTemporaryDirectory() + "handzoff-q-\(UUID().uuidString)"
+    try! FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    let path = dir + "/ABC-1-question.json"
+    try! json.write(toFile: path, atomically: true, encoding: .utf8)
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+
+    let q = AgentQuestion.load(from: path)
+    check(q != nil, "question decodes")
+    checkEqual(q?.header, "Pick a direction", "question header")
+    checkEqual(q?.question, "Do A or B?", "question text")
+    checkEqual(q?.options.count, 2, "question option count")
+    checkEqual(q?.options.first?.label, "A", "question option label")
+    checkEqual(q?.options.first?.description, "do a", "question option description")
+    checkEqual(q?.allowsMultiple, true, "question multiple")
+    checkEqual(q?.allowsCustom, true, "question custom")
+    check(AgentQuestion.load(from: dir + "/nope.json") == nil, "missing question nil")
+
+    // waiting flag decodes and defaults to nil for older entries
+    let w = writeTemp(#"{"ABC-1":{"pid":1,"exit":0,"files":0,"waiting":true}}"#)
+    defer { try? FileManager.default.removeItem(atPath: w) }
+    checkEqual(AgentsFile.load(from: w).entries["ABC-1"]?.waiting, true, "waiting decodes")
+    let now = writeTemp(#"{"ABC-1":{"pid":1,"exit":0,"files":0}}"#)
+    defer { try? FileManager.default.removeItem(atPath: now) }
+    check(AgentsFile.load(from: now).entries["ABC-1"]?.waiting == nil, "waiting defaults nil")
+
+    // test verdict decodes and defaults to nil for older entries
+    let t = writeTemp(#"{"ABC-1":{"pid":1,"exit":0,"files":1,"mode":"test","testResult":"pass"}}"#)
+    defer { try? FileManager.default.removeItem(atPath: t) }
+    checkEqual(AgentsFile.load(from: t).entries["ABC-1"]?.testResult, "pass", "testResult decodes")
+    let t2 = writeTemp(#"{"ABC-1":{"pid":1,"exit":0,"files":0}}"#)
+    defer { try? FileManager.default.removeItem(atPath: t2) }
+    check(AgentsFile.load(from: t2).entries["ABC-1"]?.testResult == nil, "testResult defaults nil")
+}
+
+testConfig()
+testTicketState()
+testAgentsDecode()
+testQuestion()
+testModelPicker()
+testModelNames()
+testTicketKind()
+testMediaScanner()
+testT3()
+testEngineSessions()
+testJiraSearch()
+testTicketSections()
+testSettlingStatuses()
+testAppPaths()
+testEngineSettings()
+testTicketArtifacts()
+testOpenCodeModels()
+testContractFixtures()
+testSVGPath()
+
+print("== \(T.passed) passed, \(T.failures) failed ==")
+exit(T.failures == 0 ? 0 : 1)
+
+// ---- ModelPicker filtering tests ----
+func testModelNames() {
+    let state = Data(#"{"id":"x","url":"http://127.0.0.1:49374","pid":1,"password":"s3cret"}"#.utf8)
+    checkEqual(ModelNames.service(stateFile: state, configFile: nil),
+               ModelNames.Service(url: URL(string: "http://127.0.0.1:49374")!, password: "s3cret"),
+               "service from the state file")
+    let noPassword = Data(#"{"url":"http://127.0.0.1:1"}"#.utf8)
+    checkEqual(ModelNames.service(stateFile: noPassword, configFile: Data(#"{"password":"p"}"#.utf8))?.password,
+               "p", "password falls back to the config file")
+    check(ModelNames.service(stateFile: Data(#"{"url":"http://example.com","password":"p"}"#.utf8),
+                             configFile: nil) == nil, "only a local service is trusted with the password")
+    check(ModelNames.service(stateFile: nil, configFile: nil) == nil, "no service")
+
+    let response = Data(#"""
+    {"location":{},"data":[
+      {"id":"opus","providerID":"claude-agent","name":"Opus 5.5"},
+      {"id":"claude-opus-5","providerID":"claude-agent","name":"Opus 5"},
+      {"id":"gpt-6","providerID":"openai","name":"gpt-6"},
+      {"id":"nameless","providerID":"openai"}]}
+    """#.utf8)
+    let names = ModelNames.parse(response)
+    checkEqual(names["claude-agent/opus"], "Opus 5.5", "alias gets the name of the model it points to")
+    checkEqual(names["claude-agent/claude-opus-5"], "Opus 5", "pinned model name")
+    check(names["openai/gpt-6"] == nil, "name repeating the id is dropped")
+    checkEqual(names.count, 2, "nameless model skipped")
+    checkEqual(ModelNames.parse(Data("<html>".utf8)), [:], "non-JSON is empty")
+
+    let picker = ModelPickerModel.build(query: "opus 5.5",
+                                        available: ["claude-agent/opus", "claude-agent/claude-opus-5"],
+                                        recent: [], names: names)
+    checkEqual(picker.groups.flatMap(\.models), ["claude-agent/opus"], "search matches the friendly name")
+}
+
+func testModelPicker() {
+    let catalogue = [
+        "github-copilot/claude-opus-4.8",
+        "github-copilot/gpt-6.1-sol",
+        "anthropic/claude-opus-4-5",
+        "openai/gpt-5.4",
+        "nvidia/meta/llama-3.3-70b-instruct",
+    ]
+
+    // empty query keeps everything, grouped and sorted
+    let all = ModelPickerModel.build(query: "", available: catalogue, recent: [])
+    checkEqual(all.groups.map(\.provider), ["anthropic", "github-copilot", "nvidia", "openai"], "groups sorted by provider")
+    checkEqual(all.groups.first(where: { $0.provider == "nvidia" })?.models,
+               ["nvidia/meta/llama-3.3-70b-instruct"], "group models")
+    check(all.recent.isEmpty, "no recents")
+
+    checkEqual(ModelPickerModel.displayName("opencode-go/deepseek-v4.1-flash"), "deepseek-v4.1-flash", "display name drops provider")
+    checkEqual(ModelPickerModel.displayName("nvidia/meta/llama-3.3-70b-instruct"), "meta/llama-3.3-70b-instruct", "display name keeps nested model")
+    checkEqual(ModelPickerModel.displayName("bare-model"), "bare-model", "display name without provider")
+
+    // substring match applies to the model part
+    let sol = ModelPickerModel.build(query: "sol", available: catalogue, recent: [])
+    checkEqual(sol.groups.flatMap(\.models), ["github-copilot/gpt-6.1-sol"], "model part match")
+
+    // provider-name match surfaces the whole provider even if no model matches
+    let copilot = ModelPickerModel.build(query: "COPILOT", available: catalogue, recent: [])
+    checkEqual(copilot.groups.flatMap(\.models).count, 2, "provider match count")
+    checkEqual(copilot.groups.map(\.provider), ["github-copilot"], "provider match grouping")
+
+    // case-insensitivity and whitespace
+    checkEqual(ModelPickerModel.build(query: "  OpUs ", available: catalogue, recent: []).groups.flatMap(\.models).count, 2,
+               "case-insensitive + trimmed")
+
+    // no match yields an empty model
+    check(ModelPickerModel.build(query: "zzzz", available: catalogue, recent: []).isEmpty, "no match empty")
+
+    // recents: capped, ordered, pruned when unavailable, and never duplicated
+    let recent = [
+        "openai/gpt-5.4",
+        "openai/gpt-5.3",           // not in catalogue -> dropped
+        "github-copilot/gpt-6.1-sol",
+        "anthropic/claude-opus-4-5",
+        "nvidia/meta/llama-3.3-70b-instruct",
+        "openai/gpt-5.4",           // dupe -> deduped
+        "openai/gpt-5.1",           // beyond the cap -> trimmed
+    ]
+    let withRecents = ModelPickerModel.build(query: "", available: catalogue, recent: recent)
+    checkEqual(withRecents.recent,
+               ["openai/gpt-5.4", "github-copilot/gpt-6.1-sol", "anthropic/claude-opus-4-5",
+                "nvidia/meta/llama-3.3-70b-instruct"],
+               "recents pruned, deduped, newest first")
+    check(!withRecents.groups.flatMap(\.models).contains("openai/gpt-5.4"),
+          "recents excluded from groups")
+    check(withRecents.groups.flatMap(\.models).contains("github-copilot/claude-opus-4.8"),
+          "non-recent models stay in groups")
+    checkEqual(withRecents.groups.map(\.provider), ["github-copilot"], "groups emptied by recents are dropped")
+
+    // explicit cap
+    let capped = ModelPickerModel.build(query: "", available: catalogue, recent: recent, recentLimit: 2)
+    checkEqual(capped.recent, ["openai/gpt-5.4", "github-copilot/gpt-6.1-sol"], "recent limit applied")
+    check(capped.groups.flatMap(\.models).contains("anthropic/claude-opus-4-5"),
+          "beyond-cap recents stay in their group")
+
+    // recents honour the query — the matching model moves into recents and is
+    // therefore excluded from the group below it
+    let filteredRecents = ModelPickerModel.build(query: "anthropic", available: catalogue, recent: recent)
+    checkEqual(filteredRecents.recent, ["anthropic/claude-opus-4-5"], "recents filtered by query")
+    checkEqual(filteredRecents.groups, [], "model promoted to recents leaves its group empty")
+
+    // Return picks the topmost visible model
+    checkEqual(withRecents.firstVisible, "openai/gpt-5.4", "firstVisible prefers recents")
+    checkEqual(all.firstVisible, "anthropic/claude-opus-4-5", "firstVisible falls back to first group")
+    checkEqual(ModelPickerModel.build(query: "zzzz", available: catalogue, recent: []).firstVisible, nil,
+               "firstVisible nil when empty")
+}
+
+// ---- TicketKind tests ----
+func testTicketKind() {
+    check(TicketKind.isAnalysis("Analysis"), "exact Analysis")
+    check(TicketKind.isAnalysis("analysis"), "lowercase analysis")
+    check(TicketKind.isAnalysis("  Analysis Task  "), "Analysis prefix, trimmed")
+    check(!TicketKind.isAnalysis("Bug"), "Bug is not Analysis")
+    check(!TicketKind.isAnalysis("RFC Task"), "RFC Task is not Analysis")
+    check(!TicketKind.isAnalysis("Task"), "Task is not Analysis")
+    check(!TicketKind.isAnalysis(""), "empty is not Analysis")
+    check(!TicketKind.isAnalysis(nil), "nil is not Analysis")
+}
+
+// ---- MediaScanner tests ----
+func testMediaScanner() {
+    let dir = NSTemporaryDirectory() + "handzoff-media-\(UUID().uuidString)"
+    try! FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+
+    let fm = FileManager.default
+    // ticket dir with mixed media
+    let t1 = dir + "/ABC-1"
+    try! fm.createDirectory(atPath: t1, withIntermediateDirectories: true)
+    for f in ["a.png", "b.jpg", "clip.mp4", "notes.docx", "ABC-1.md"] {
+        fm.createFile(atPath: t1 + "/" + f, contents: Data())
+    }
+    // video-only ticket
+    let t2 = dir + "/ABC-2"
+    try! fm.createDirectory(atPath: t2, withIntermediateDirectories: true)
+    fm.createFile(atPath: t2 + "/movie.mov", contents: Data())
+    // stray non-ticket file in context root (must be ignored)
+    fm.createFile(atPath: dir + "/ABC-1-summary.md", contents: Data())
+    fm.createFile(atPath: dir + "/ABC-1.type", contents: Data())
+
+    let result = MediaScanner.scan(contextDir: dir)
+    checkEqual(result["ABC-1"]?.photos, 2, "photos counted")
+    checkEqual(result["ABC-1"]?.videos, 1, "videos counted")
+    checkEqual(result["ABC-2"]?.videos, 1, "video-only ticket")
+    check(result["ABC-2"]?.hasPhotos == false, "no photos in video-only ticket")
+    check(result.count == 2, "stray files ignored (only 2 ticket dirs)")
+    check(result["ABC-1"]?.hasPhotos == true, "hasPhotos")
+    check(result["ABC-1"]?.hasVideos == true, "hasVideos")
+    check(result["ABC-1"]?.isEmpty == false, "not empty")
+
+    // missing context dir -> empty
+    let missing = NSTemporaryDirectory() + "handzoff-nomedia-\(UUID().uuidString)"
+    defer { try? FileManager.default.removeItem(atPath: missing) }
+    check(MediaScanner.scan(contextDir: missing).isEmpty, "missing dir empty")
+}
+
+func testT3() {
+    // `t3 thread list --json` is newest first: the first complete record is the
+    // conversation the ticket was last worked in
+    let listing = """
+    [{"threadId":"t-new","projectId":"p1","title":"second"},
+     {"threadId":"t-old","projectId":"p1","title":"first"}]
+    """.data(using: .utf8)!
+    checkEqual(T3.newestThread(fromJSON: listing)?.threadID, "t-new", "newest thread wins")
+    checkEqual(T3.newestThread(fromJSON: listing)?.projectID, "p1", "project read from the row")
+
+    // a row without both ids cannot be addressed, so it is skipped rather than
+    // producing a broken deep link
+    let partial = """
+    [{"threadId":"","projectId":"p1"},{"threadId":"t2","projectId":"p2"}]
+    """.data(using: .utf8)!
+    checkEqual(T3.newestThread(fromJSON: partial)?.projectID, "p2", "incomplete row skipped")
+
+    // fallbacks: the caller opens the folder as a project instead
+    check(T3.newestThread(fromJSON: Data("not json".utf8)) == nil, "garbage listing is nil")
+    check(T3.newestThread(fromJSON: Data("[]".utf8)) == nil, "empty listing is nil")
+    check(T3.newestThread(fromJSON: Data("{}".utf8)) == nil, "object instead of list is nil")
+
+    checkEqual(T3.link(for: T3Thread(projectID: "p1", threadID: "t2")),
+               "t3code://threads/p1/t2", "thread deep link")
+
+    // the app's link parser only accepts host `threads` + /<project>/<thread>
+    let link = T3.link(for: T3Thread(projectID: "p1", threadID: "t2"))
+    check(URL(string: link)?.host == "threads", "link host is threads")
+    check(URL(string: link)?.pathComponents.dropFirst().count == 2, "link carries two ids")
+
+    // an imported thread is addressed by the id T3 derives from the session id, so
+    // the ticket's opencode session can be found without matching titles
+    let session = "ses_eeab905c7ffelOWnWmypALwVEf"
+    let derived = T3.importedThreadIDs(session: session)
+    checkEqual(derived.first,
+               "thread:provider:opencode:provider-instance:opencode:native-thread:\(session)",
+               "imported thread id carries the provider instance")
+    checkEqual(derived.last,
+               "thread:provider:opencode:native-thread:\(session)",
+               "older derivation without the instance is tried too")
+
+    // segments are percent-encoded the way the app's joinId does it
+    check(T3.importedThreadIDs(session: "a b:c").first?.contains("a%20b%3Ac") == true,
+          "session id segments are encoded")
+    check(T3.importedThreadIDs(session: "ses_ü").first?.hasSuffix("ses_%C3%BC") == true,
+          "non-ascii is percent-encoded as UTF-8")
+
+    let importedListing = """
+    [{"threadId":"thread:provider:opencode:native-thread:x","projectId":"p1"},
+     {"threadId":"thread:provider:opencode:provider-instance:opencode:native-thread:\(session)","projectId":"p9"}]
+    """.data(using: .utf8)!
+    let match = T3.thread(matching: T3.importedThreadIDs(session: session), fromJSON: importedListing)
+    checkEqual(match?.projectID, "p9", "imported thread found by session")
+    checkEqual(match?.threadID,
+               "thread:provider:opencode:provider-instance:opencode:native-thread:\(session)",
+               "matched row is the imported thread")
+    check(T3.thread(matching: T3.importedThreadIDs(session: "ses_other"), fromJSON: importedListing) == nil,
+          "unknown session matches nothing")
+    check(T3.thread(matching: T3.importedThreadIDs(session: session), fromJSON: Data("[]".utf8)) == nil,
+          "no threads matches nothing")
+}
+
+// ---- engine session registry ----
+func testEngineSessions() {
+    let json = """
+    {"ABC-1":{"sessionId":"ses_a","worktree":"/repo/.worktrees/ABC-1","stale":false},
+     "ABC-2":{"sessionId":"ses_b","worktree":"/repo/.worktrees/ABC-2","stale":true},
+     "ABC-3":{"sessionId":"","worktree":"/repo/.worktrees/ABC-3","stale":false}}
+    """.data(using: .utf8)!
+
+    checkEqual(EngineSessions.record(for: "ABC-1", fromJSON: json)?.sessionID, "ses_a", "session id read")
+    checkEqual(EngineSessions.record(for: "ABC-1", fromJSON: json)?.stale, false, "fresh record")
+    checkEqual(EngineSessions.record(for: "ABC-2", fromJSON: json)?.stale, true, "stale flag read")
+    check(EngineSessions.record(for: "ABC-3", fromJSON: json) == nil, "empty session id is no record")
+    check(EngineSessions.record(for: "ABC-9", fromJSON: json) == nil, "unknown ticket is no record")
+
+    // only a fresh record for *this* worktree may be followed; a ticket whose
+    // worktree was rebuilt elsewhere keeps the old session id around
+    checkEqual(EngineSessions.record(for: "ABC-1", worktree: "/repo/.worktrees/ABC-1", fromJSON: json)?.sessionID,
+               "ses_a", "worktree match accepted")
+    checkEqual(EngineSessions.record(for: "ABC-1", worktree: "/repo/.worktrees/ABC-1/", fromJSON: json)?.sessionID,
+               "ses_a", "trailing slash still matches")
+    check(EngineSessions.record(for: "ABC-1", worktree: "/repo/.worktrees/ABC-1-renamed", fromJSON: json) == nil,
+          "other worktree rejected")
+    check(EngineSessions.record(for: "ABC-2", worktree: "/repo/.worktrees/ABC-2", fromJSON: json) == nil,
+          "stale record rejected")
+    check(EngineSessions.record(for: "ABC-1", worktree: "/repo/.worktrees/ABC-1",
+                              fromJSON: Data("not json".utf8)) == nil, "garbage rejected")
+}
+
+// ---- SVG path parser (menu bar hands) ----
+func testSVGPath() {
+    let square = SVGPath.cgPath("M0 0 L10 0 L10 10 L0 10 Z", flipHeight: 10)
+    checkEqual(square?.boundingBoxOfPath, CGRect(x: 0, y: 0, width: 10, height: 10), "square parses")
+    let flipped = SVGPath.cgPath("M0 0 L4 0 L4 2 Z", flipHeight: 10)
+    checkEqual(flipped?.boundingBoxOfPath.minY, 8, "y flipped into bottom-up space")
+    check(SVGPath.cgPath("M0 0 C1 1 2 2 3 3 Z") != nil, "cubic curve")
+    check(SVGPath.cgPath("M0 0 Q1 1 2 2 Z") == nil, "unsupported command rejected")
+    check(SVGPath.cgPath("M0 0 C1 1 2 Z") == nil, "short curve rejected")
+    check(SVGPath.cgPath("") == nil, "empty rejected")
+
+    // the generated artwork: two hands, wider than tall, inside the 409 viewBox
+    let hands = SVGPath.cgPath(HandsGlyph.pathData, flipHeight: CGFloat(HandsGlyph.viewBoxHeight))
+    check(hands != nil, "hands artwork parses")
+    if let b = hands?.boundingBoxOfPath {
+        check(abs(b.width - 249) < 2 && abs(b.height - 125) < 2, "hands bounds match the source (\(b))")
+        check(abs(b.minX - 85) < 2 && abs(b.minY - 145) < 2, "hands position matches the source")
+    }
+}
+
+// ---- Engine ↔ app contract (fixtures written by tests/contract/run.sh) ----
+func testContractFixtures() {
+    let dir = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().appendingPathComponent("tests/contract/fixtures").path
+    check(FileManager.default.fileExists(atPath: dir + "/agents.json"), "contract fixtures present at \(dir)")
+
+    // test-report verdicts: the app must read every sample the way the engine did
+    struct VerdictSample: Decodable { let report: String; let verdict: String }
+    let samples = (FileManager.default.contents(atPath: dir + "/verdicts.json"))
+        .flatMap { try? JSONDecoder().decode([VerdictSample].self, from: $0) } ?? []
+    check(samples.count >= 5, "verdict samples present")
+    for sample in samples {
+        checkEqual(TestVerdict.read(report: sample.report) ?? "", sample.verdict,
+                   "verdict agrees with the engine for \(sample.report.debugDescription)")
+    }
+
+    // agents.json decodes as a whole — one bad entry would empty the board
+    let agents = AgentsFile.load(from: dir).entries
+    checkEqual(agents.count, 10, "every engine state decodes")
+    check(agents["ABC-FORGOTTEN"] == nil, "forgotten agent removed")
+    checkEqual(agents["ABC-RUN"]?.exit, nil, "running agent has no exit")
+    checkEqual(agents["ABC-ANALYZED"]?.pid, 202, "agent pid")
+    checkEqual(agents["ABC-ANALYZED"]?.mode, "analyze", "mode carried")
+    checkEqual(agents["ABC-PASS"]?.testResult, "pass", "test pass")
+    checkEqual(agents["ABC-INCONCLUSIVE"]?.testResult, "inconclusive", "test inconclusive")
+    checkEqual(agents["ABC-FAILED"]?.errorPhase, .implementation, "failure phase")
+    checkEqual(agents["ABC-FAILED"]?.errorMessage, #"build failed: "MyType" not found in C:\src"#,
+               "quotes and backslashes survive")
+    checkEqual(agents["ABC-TESTFAIL"]?.errorPhase, .testing, "test failure phase")
+    checkEqual(agents["ABC-TESTFAIL"]?.testResult, "fail", "test fail")
+    checkEqual(agents["ABC-PAUSED"]?.paused, true, "paused")
+    checkEqual(agents["ABC-RESUMED"]?.paused, false, "resumed clears paused")
+    checkEqual(agents["ABC-RESUMED"]?.pid, 208, "resumed pid")
+    checkEqual(agents["ABC-WAITING"]?.waiting, true, "waiting for an answer")
+    checkEqual(agents["ABC-WAITING"]?.mode, "prompt", "prompt mode")
+    checkEqual(agents["ABC-ANSWERED"]?.waiting, false, "answered")
+    let classified = AgentsFile.classify(entries: agents)
+    check(classified.failed.contains("ABC-FAILED") && classified.failed.contains("ABC-TESTFAIL"),
+          "non-zero exits classify as failed")
+    check(!classified.failed.contains("ABC-PASS"), "passing run is not failed")
+
+    // sessions.json
+    let sessions = FileManager.default.contents(atPath: dir + "/sessions.json") ?? Data()
+    checkEqual(EngineSessions.record(for: "ABC-ANALYZED", fromJSON: sessions)?.sessionID, "ses_fresh", "session id")
+    checkEqual(EngineSessions.record(for: "ABC-ANALYZED", worktree: "/repo/.worktrees/ABC-ANALYZED",
+                                   fromJSON: sessions)?.sessionID, "ses_fresh", "session for its worktree")
+    check(EngineSessions.record(for: "ABC-OLD", worktree: "/repo/.worktrees/ABC-OLD", fromJSON: sessions) == nil,
+          "stale session not followed")
+
+    // question file: the shape agents are told to write
+    let question = AgentQuestion.load(from: dir + "/question.json")
+    check(question != nil, "question shape from the prompt decodes")
+    checkEqual(question?.options.count, 1, "question options")
+    checkEqual(question?.allowsMultiple, false, "single choice")
+    checkEqual(question?.allowsCustom, true, "custom answer allowed")
+
+    // script-status.json
+    let statusData = FileManager.default.contents(atPath: dir + "/script-status.json") ?? Data()
+    let status = try? JSONDecoder().decode(ScriptStatus.self, from: statusData)
+    checkEqual(status?.exit, 3, "script exit code")
+    check(status?.error.contains(#""401" from C:\api"#) == true, "script error text survives escaping")
+}
+
+// ---- Engine/app shared locations ----
+func testAppPaths() {
+    let home = "/Users/x"
+    checkEqual(AppPaths.config(env: [:], home: home), "/Users/x/.config/handzoff/config.env", "default config")
+    checkEqual(AppPaths.dataDir(env: [:], home: home), "/Users/x/.local/share/handzoff", "default data dir")
+    checkEqual(AppPaths.stateDir(env: [:], home: home), "/Users/x/.local/share/handzoff/state", "default state dir")
+    check(!AppPaths.stateDir(env: [:], home: home).contains(" "), "state path has no spaces (engine splices it into shell strings)")
+    checkEqual(AppPaths.stateDir(env: ["HANDZOFF_HOME": "/tmp/h"], home: home), "/tmp/h/state", "state follows HANDZOFF_HOME")
+    checkEqual(AppPaths.stateDir(env: ["HANDZOFF_HOME": "/tmp/h", "HANDZOFF_STATE": "/tmp/s"], home: home), "/tmp/s",
+               "HANDZOFF_STATE wins")
+    checkEqual(AppPaths.config(env: ["HANDZOFF_CONFIG": "/tmp/c.env"], home: home), "/tmp/c.env", "config override")
+
+    checkEqual(AppPaths.cli(env: ["HANDZOFF_CLI": "/opt/hz"], home: home, isExecutable: { _ in true }), "/opt/hz",
+               "explicit CLI wins")
+    checkEqual(AppPaths.cli(env: ["PATH": "/a:/b"], home: home, isExecutable: { $0 == "/Users/x/.local/bin/handzoff" || $0 == "/b/handzoff" }),
+               "/Users/x/.local/bin/handzoff", "installer symlink preferred over PATH")
+    checkEqual(AppPaths.cli(env: ["PATH": "/a:/b"], home: home, isExecutable: { $0 == "/b/handzoff" }),
+               "/b/handzoff", "falls back to PATH")
+    checkEqual(AppPaths.cli(env: [:], home: home, isExecutable: { _ in false }), "/Users/x/.local/bin/handzoff",
+               "missing CLI reports the expected install path")
+}
+
+// ---- Settling statuses ----
+func testSettlingStatuses() {
+    let done = Ticket(key: "ABC-1", summary: "One", status: "Hotovo", statusCategory: "Done")
+    check(done.settlesBoard(extraStatuses: []), "Done category settles without configuration")
+
+    let legacy = Ticket(key: "ABC-2", summary: "Two", status: "Done")
+    check(legacy.settlesBoard(extraStatuses: []), "status literally named Done settles")
+
+    // a handoff status Jira keeps in the In Progress category only settles
+    // when the user names it
+    let test = Ticket(key: "ABC-3", summary: "Three", status: "Test", statusCategory: "In Progress")
+    check(!test.settlesBoard(extraStatuses: []), "open status does not settle by default")
+    check(test.settlesBoard(extraStatuses: ["Test"]), "configured status settles")
+    check(test.settlesBoard(extraStatuses: ["test"]), "status match ignores case")
+
+    let review = Ticket(key: "ABC-4", summary: "Four", status: "Code review", statusCategory: "In Progress")
+    check(!review.settlesBoard(extraStatuses: ["Test"]), "only configured statuses settle")
+
+    let backlog = Ticket(key: "ABC-5", summary: "Five", status: "Backlog", statusCategory: "To Do")
+    check(!backlog.settlesBoard(extraStatuses: ["Test"]), "unrelated open statuses stay on the board")
+}
+
+// ---- Jira search + manual ticket persistence ----
+func testJiraSearch() {
+    checkEqual(JiraService.searchJQL(for: "ABC-1234") ?? "nil",
+               "key = ABC-1234", "full key matches exactly")
+    checkEqual(JiraService.searchJQL(for: " abc-1234 ") ?? "nil",
+               "key = ABC-1234", "key is trimmed and uppercased")
+    checkEqual(JiraService.searchJQL(for: "onboarding flow") ?? "nil",
+               "summary ~ \"onboarding flow*\"", "text searches summaries")
+    checkEqual(JiraService.searchJQL(for: "say \"hi\" \\ bye") ?? "nil",
+               "summary ~ \"say \\\"hi\\\" \\\\ bye*\"", "quotes and backslashes are escaped")
+    check(JiraService.searchJQL(for: "   ") == nil, "empty query has no JQL")
+
+    let ticket = Ticket(key: "ABC-1", summary: "One", status: "Backlog")
+    let data = try! JSONEncoder().encode([ticket])
+    let decoded = try! JSONDecoder().decode([Ticket].self, from: data)
+    checkEqual(decoded, [ticket], "ticket round-trips through local persistence")
+}
+
+// ---- configurable sections ----
+func testTicketSections() {
+    checkEqual(TicketSection.defaults.count, 3, "three default sections")
+    check(TicketSection.defaults.allSatisfy { !$0.name.isEmpty && !$0.jql.isEmpty },
+          "defaults are named and queryable")
+    check(Set(TicketSection.defaults.map(\.name)).count == 3, "default names are distinct")
+    check(TicketSection.defaults.allSatisfy { $0.collapsible }, "defaults are collapsible")
+
+    let sections = [TicketSection(name: "Mine", jql: "assignee = currentUser()")]
+    let data = try! JSONEncoder().encode(sections)
+    let decoded = try! JSONDecoder().decode([TicketSection].self, from: data)
+    checkEqual(decoded, sections, "sections round-trip through persistence")
+
+    let locked = [TicketSection(name: "Locked", jql: "assignee = currentUser()", collapsible: false)]
+    let lockedData = try! JSONEncoder().encode(locked)
+    let lockedDecoded = try! JSONDecoder().decode([TicketSection].self, from: lockedData)
+    check(lockedDecoded.first?.collapsible == false, "collapsible setting round-trips")
+
+    let legacy = """
+    [{"id":"00000000-0000-0000-0000-000000000001","name":"Mine","jql":"assignee = currentUser()"}]
+    """.data(using: .utf8)!
+    let legacyDecoded = try! JSONDecoder().decode([TicketSection].self, from: legacy)
+    check(legacyDecoded.first?.collapsible == true, "legacy sections default to collapsible")
+}
+
+// ---- Settings shared with the engine (config.env + state/ui_* overrides) ----
+func testEngineSettings() {
+    let fm = FileManager.default
+    let dir = NSTemporaryDirectory() + "handzoff-test-settings-\(UUID().uuidString)"
+    let state = dir + "/state"
+    try! fm.createDirectory(atPath: state, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(atPath: dir) }
+
+    checkEqual(RepoMap.parse("AB = one, two\n\nCD=three\nbroken line\nEF="), ["AB": "one,two", "CD": "three"],
+               "repo map text: one project per line, blanks and junk skipped")
+    checkEqual(RepoMap.format(["CD": "three", "AB": "one,two"]), "AB=one,two\nCD=three", "repo map formats sorted")
+
+    let config = dir + "/config.env"
+    try! """
+    export JIRA_SITE="https://example.atlassian.net" JIRA_EMAIL="me@example.com" JIRA_API_TOKEN="t"
+    JQL='assignee = currentUser()'
+    WORKSPACE_ROOT="\(dir)/work"
+    typeset -A REPO_MAP
+    REPO_MAP[AB]="one,two"
+    # REPO_MAP[OLD]="gone"
+    REPO_MAP[CD]="/abs/three"
+    MAX_PARALLEL=3
+    AGENT_PROMPT='Work on $KEY'
+    """.write(toFile: config, atomically: true, encoding: .utf8)
+
+    var c = Config.load(configPath: config, stateDir: state, env: [:])
+    check(c.isValid, "config with site, email, token and query is valid")
+    checkEqual(c.site, "example.atlassian.net", "site without scheme")
+    checkEqual(c.workspaceRoot, dir + "/work", "workspace root from config.env")
+    checkEqual(c.contextDir, dir + "/work/.jira-context", "context defaults under the root")
+    checkEqual(c.repoMap, ["AB": "one,two", "CD": "/abs/three"], "every project mapped, comments skipped")
+    checkEqual(c.maxParallel, "3", "plain value")
+    checkEqual(c.agentPrompt, "Work on $KEY", "single-quoted prompt kept verbatim")
+    checkEqual(Config.load(configPath: config, stateDir: state, env: ["HANDZOFF_CONTEXT_DIR": "/ctx"]).contextDir,
+               "/ctx", "HANDZOFF_CONTEXT_DIR moves the context default")
+
+    // overrides win, exactly as the engine applies them
+    EngineOverride.maxParallel.write("5", base: c.fileValues[.maxParallel], stateDir: state)
+    EngineOverride.workspaceRoot.write("/elsewhere", base: c.fileValues[.workspaceRoot], stateDir: state)
+    EngineOverride.repoMap.write("ZZ=only", base: c.fileValues[.repoMap], stateDir: state)
+    c = Config.load(configPath: config, stateDir: state, env: [:])
+    checkEqual(c.maxParallel, "5", "override wins over config.env")
+    checkEqual(c.workspaceRoot, "/elsewhere", "root override")
+    checkEqual(c.contextDir, "/elsewhere/.jira-context", "context default follows the overridden root")
+    checkEqual(c.repoMap, ["ZZ": "only"], "repo map override replaces the whole map")
+    checkEqual(c.fileValues[.maxParallel], "3", "config.env value still known")
+
+    // a value equal to config.env clears the override instead of shadowing it
+    EngineOverride.maxParallel.write("3", base: c.fileValues[.maxParallel], stateDir: state)
+    check(!fm.fileExists(atPath: state + "/ui_MAX_PARALLEL"), "override equal to config.env is removed")
+    EngineOverride.repoMap.write("", base: c.fileValues[.repoMap], stateDir: state)
+    check(EngineOverride.repoMap.read(stateDir: state) == nil, "empty value removes the override")
+    try! "7\n".write(toFile: state + "/ui_POLL_INTERVAL", atomically: true, encoding: .utf8)
+    checkEqual(EngineOverride.pollInterval.read(stateDir: state), "7", "trailing newline dropped, as the shell reads it")
+    try! "".write(toFile: state + "/ui_TEST_PROMPT", atomically: true, encoding: .utf8)
+    check(EngineOverride.testPrompt.read(stateDir: state) == nil, "empty file is no override")
+}
+
+// ---- Generated ticket files ----
+func testTicketArtifacts() {
+    let fm = FileManager.default
+    let dir = NSTemporaryDirectory() + "handzoff-test-artifacts-\(UUID().uuidString)"
+    let worktree = dir + "/Repo/.worktrees/AB-1"
+    try! fm.createDirectory(atPath: worktree, withIntermediateDirectories: true)
+    try! fm.createDirectory(atPath: dir + "/ctx", withIntermediateDirectories: true)
+    defer { try? fm.removeItem(atPath: dir) }
+    var c = Config()
+    c.workspaceRoot = dir
+    c.repoMap["AB"] = "Repo,Missing"
+
+    checkEqual(c.worktrees(for: "AB-1").map(\.path), [worktree], "existing worktrees only")
+    check(TicketArtifact.analysis.path(for: "AB-1", contextDir: dir + "/ctx", config: c) == nil, "no artifact yet")
+    fm.createFile(atPath: worktree + "/AB-1-analysis.md", contents: Data())
+    checkEqual(TicketArtifact.analysis.path(for: "AB-1", contextDir: dir + "/ctx", config: c),
+               worktree + "/AB-1-analysis.md", "worktree copy found")
+    fm.createFile(atPath: dir + "/ctx/AB-1-analysis.md", contents: Data())
+    checkEqual(TicketArtifact.analysis.path(for: "AB-1", contextDir: dir + "/ctx", config: c),
+               dir + "/ctx/AB-1-analysis.md", "central copy wins")
+    checkEqual(TicketArtifact.question.fileName(for: "AB-1"), "AB-1-question.json", "question file name")
+
+    checkEqual(TestVerdict.read(report: "# Report\n\nVerdict: PASS\n"), "pass", "pass verdict")
+    checkEqual(TestVerdict.read(report: "Result: FAIL\nthe login test asserts the wrong title"), "fail", "fail verdict")
+    checkEqual(TestVerdict.read(report: "FAIL\nPlaywright could not run in this sandbox"), "inconclusive",
+               "a failure caused by blocked checks is inconclusive")
+    checkEqual(TestVerdict.read(report: "first PASS then\nfinal: INCONCLUSIVE"), "inconclusive", "last verdict word wins")
+    check(TestVerdict.read(report: "passed everything, probably") == nil, "no verdict word, no verdict")
+    check(TestVerdict.read(report: String(repeating: "line\n", count: 40) + "PASS") == nil,
+          "verdict must be in the first 30 lines")
+}
+
+// ---- `opencode models` output ----
+func testOpenCodeModels() {
+    checkEqual(OpenCodeModels.parse(Data("anthropic/claude-x\nopencode/free-model\nanthropic/claude-x\n".utf8)),
+               ["anthropic/claude-x", "opencode/free-model"], "plain list, duplicates dropped")
+    let table = "\u{1B}[1mMODEL            DESCRIPTION\u{1B}[0m\n---------\nacme/fast-1      like other/slow-2 but faster\n"
+    checkEqual(OpenCodeModels.parse(Data(table.utf8)), ["acme/fast-1"],
+               "table: only the id starting a line counts, colour codes ignored")
+    checkEqual(OpenCodeModels.parse(Data(#"{"models":[{"id":"acme/a","name":"A"},{"id":"acme/b"}]}"#.utf8)),
+               ["acme/a", "acme/b"], "JSON document")
+    check(OpenCodeModels.parse(Data()).isEmpty, "empty output")
+}

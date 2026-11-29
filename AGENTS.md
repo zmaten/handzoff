@@ -1,0 +1,165 @@
+# Handzoff — Agent Notes
+
+Monorepo: a zsh engine that runs opencode agents on Jira tickets, a macOS menu
+bar app on top of it, and a Raycast extension. User-facing docs: `README.md`.
+Machine-specific notes belong in `AGENTS.local.md` (gitignored), not here.
+
+| Folder | Contents | Build / check |
+|---|---|---|
+| `engine/` | zsh orchestrator `bin/handzoff`, `config.env.example` | `zsh -n engine/bin/handzoff` |
+| `app/` | Swift menu bar app (SPM, Command Line Tools only, no Xcode) | `cd app && ./build-app.sh` |
+| `tests/contract/` | Fixtures for the files the engine writes and the app reads | `tests/contract/run.sh` (`--update` after a deliberate format change) |
+| `tests/engine/` | Engine smoke test: analyze → implement → test against a scratch HOME with stub `opencode`/`jarkdown` | `tests/engine/run.sh` |
+| `raycast/` | Raycast extension | `cd raycast && npm ci && npx ray build -e dist` |
+
+Run every check with `./test.sh`. Install from a checkout with `./install.sh` (CLI symlinks `handzoff`/`hz` in
+`~/.local/bin`, `Handzoff.app` in `~/Applications`). No LaunchAgent: agents
+start on demand from the app, Raycast or the CLI.
+
+**After every set of changes, reinstall and run the new version:** run
+`./install.sh` (it builds, replaces the installed app and relaunches it), then
+confirm the running process started after the build, for example
+`ps -o lstart= -p $(pgrep -f Applications/Handzoff.app/Contents/MacOS/Handzoff)`.
+A `swift build` alone leaves the old app running.
+
+| Data | Location (override) |
+|---|---|
+| Config | `~/.config/handzoff/config.env` (`HANDZOFF_CONFIG`) |
+| State: `agents.json` as `{KEY: {pid, exit, files}}`, `sessions.json`, `ui_*` | `~/.local/share/handzoff/state` (`HANDZOFF_HOME`, `HANDZOFF_STATE`) |
+| Isolated OpenCode session store | `~/.local/share/handzoff/opencode` |
+| Ticket context | `$WORKSPACE_ROOT/.jira-context` (`HANDZOFF_CONTEXT_DIR`, `state/ui_context`) |
+| jarkdown working dir (its `.env` with the Jira token, mode 600) | `~/.local/share/handzoff/jarkdown` |
+| Raycast snapshot | `~/Library/Application Support/Handzoff/tickets.json` |
+
+Engine paths must stay free of spaces — they are spliced into sandbox
+profiles and Terminal command strings. All `agents.json` writes go through the
+`agent_*` writer functions in the engine; the question-file shape is
+`QUESTION_SHAPE`. The app resolves the same paths in
+`AppPaths` (`app/Sources/HandzoffCore/Config.swift`); keep both in sync.
+
+Architecture rules worth keeping:
+
+- **One config, read the same way twice.** The engine sources `config.env` and
+  then applies `state/ui_<name>` overrides (`_override`); the app does the same
+  in `Config.load` + `EngineOverride` (`HandzoffCore/EngineSettings.swift`).
+  The app keeps no second copy of these values in UserDefaults. Add a setting
+  in both places and in `testEngineSettings`.
+- **Nothing is hardcoded to one machine or project.** Repos come from
+  `REPO_MAP` (any number of projects), read/write roots from `WORKSPACE_ROOT`,
+  `AGENT_READ_DIRS`, `SANDBOX_WRITE_DIRS`, the base branch from `BASE_BRANCH`.
+- **Engine entry points validate the ticket key** (`require_key`): keys reach
+  the engine from the `handzoff://` URL scheme and are spliced into paths.
+- **`spawn_agent` is the only place that starts opencode** and the only writer
+  of an agent's pid; `launch_agent`, `launch_resume` and `resume` all go through it.
+- **Generated ticket files** (analysis, summary, test report, question) are
+  located through `TicketArtifact` in the app — central context copy first,
+  then worktree copies. Pure logic lives in `HandzoffCore` so it is testable;
+  `Store` holds UI state and orchestration only.
+
+## Gotchas (do not relearn the hard way)
+
+- Headless `opencode run` breaks with desktop-app env: unset
+  `OPENCODE_SERVER_USERNAME/PASSWORD`, use isolated `OPENCODE_DB` under `~/.local/share/handzoff/opencode`
+- **The isolated data dir only auto-registers built-in providers** (opencode,
+  nvidia, cloudflare). Custom providers the desktop registers
+  are NOT loaded by a headless run, so their models vanish from `opencode models`
+  AND the app's picker. Fix: declare them as a `provider.*` block in
+  `~/.config/opencode/opencode.jsonc` (global, read by both the picker and agents).
+- `external_directory`/`doom_loop` permissions default to ask → headless
+  auto-rejects; every worktree gets a pre-authorizing `opencode.json`
+- Free models can fail silently (banner-only output, exit 0, no files changed)
+  when quota is exhausted — check `state/agents.json` for quick exit+0 files
+- **SwiftUI/macOS 26:** MenuBarExtra and popover-hosted views crashed with
+  `AttributeGraph: cycle detected` when views were inserted/removed during
+  layout or self-animated. The app shell is now NSStatusItem + a borderless
+  NSPanel (`KeyablePanel` in `app/Sources/HandzoffApp/main.swift`), and in it
+  row `.help()` tooltips and the running-row shimmer (an explicit
+  `withAnimation(...repeatForever)` on row state) run without crashes; the
+  autotest churn passes with them. Rules that still hold: toggle
+  opacity/frame instead of conditionally inserting views inside rows; no
+  `Text(_, style: .time)` (self-updating). Run the churn harness
+  (`HANDZOFF_AUTOTEST=1`, exits 0 after 30 state updates) after adding any
+  new animation or tooltip to a row.
+- `build-app.sh` aborts silently on compile errors — always confirm the
+  "built:" line before launching
+- `UNUserNotificationCenter` requires a bundle; bare SPM binary must guard
+- **PATH when app-launched:** the app spawns the script with the app's minimal
+  environment — the script pins PATH itself (opencode etc. live in ~/.opencode/bin)
+ - **Ticket context** (MD + attachments + analysis + summaries) lives in
+   `CONTEXT_DIR` (default `$WORKSPACE_ROOT/.jira-context`). Overridable via
+   `state/ui_context` from the app's settings gear or `HANDZOFF_CONTEXT_DIR`.
+   NOT inside any repo;
+   copied into the primary worktree per agent run.
+ - **Workspace root:** all repos live under one configurable `WORKSPACE_ROOT`
+   (default `~/src`; app Settings writes `state/ui_workspace_root`).
+   `REPO_MAP[PROJ]` values are repo directory NAMES under the root (absolute
+   paths also accepted). Context defaults under the root too.
+ - **App Settings overrides:** the app's Settings sheet edits every config
+   var (workspace root, context dir, MAX_PARALLEL, POLL_INTERVAL,
+   AGENT/ANALYZE/TEST_PROMPT, the whole REPO_MAP as `PROJECT=repoA,repoB`
+   lines) and persists each to `state/ui_<NAME>`; the script applies those
+   after config.env, so overrides win. Saving a value equal to config.env
+   removes its override file. If you edit config.env and see no effect, check
+   for a `state/ui_*` file that still differs.
+- **Cross-repo writes:** tool-level `edit` permissions don't cover bash
+  (`echo >>` bypasses them), so every agent launch wraps opencode in
+  `sandbox-exec` (`.sandbox.sb` per worktree): reads anywhere, writes
+  confined to the ticket's worktrees + caches/tmpdirs (`SANDBOX_WRITE_DIRS`
+  adds toolchain caches). The profile is rewritten on every launch.
+ - **Scoped worktree creation:** the analyze phase writes `$KEY-repos.txt`
+   (repo paths needing source changes). Implement/test launches create worktrees
+   only in those repos (primary always). Without that file (no analysis yet) the
+   fallback is all mapped repos. Existing tickets need re-analysis to scope.
+- **AGENTS.md / skills are NOT auto-loaded in worktrees:** opencode loads
+  AGENTS.md from the project root (cwd) and a worktree is its own root, but the
+  repo AGENTS.md files are untracked so they never land in a fresh worktree.
+  Every launch appends a prompt pointer to each repo's AGENTS.md plus
+  `$WORKSPACE_ROOT/AGENTS.md` and `$WORKSPACE_ROOT/.agents/skills/` when they exist.
+
+
+## TODO / Decisions log
+
+DONE:
+- ✅ Release pipeline: `git tag vX.Y.Z && release.sh` → versioned artifact in
+  `releases/<tag>/` (app + install.sh + zip). install.sh backs up app + data,
+  strips quarantine, installs to ~/Applications, relaunches, idempotent login item.
+  App icon: `app/Icon/handzoff-source.svg` → `swift run -c release icon-gen`
+  → `app/build/AppIcon.icns` (see `app/Icon/README.md`).
+ - ✅ Model switched back to `opencode/x-preview-f-free` (quota reset confirmed)
+ - ✅ Model picker in panel footer persists `AGENT_MODEL=<model>` into the
+   credentials `.env` (see `JIRA_CREDS_FILE` in config.env); the script sources
+   it before config.env, so it wins over config.env's default for new runs.
+   config.env's `AGENT_MODEL` is a fallback only.
+- ✅ Analyze (doc.text.magnifyingglass) and Implement (hammer.fill) buttons;
+  backed by `handzoff analyze|implement KEY` (analyze writes
+  `$KEY-analysis.md`, no code changes)
+- ✅ Action buttons reveal on hover via opacity (static view tree), done-toggle
+  sits left of Status
+- ✅ New-ticket detection on poll → notification with Analyze action button;
+  unanalyzed tickets show blue "NEW" badge until analyzed/done
+- ✅ Pause/resume: `handzoff pause|resume KEY` sends SIGSTOP/SIGCONT to the
+  agent process tree (`state/agents.json` gains `paused: true`). A long freeze
+  can kill the in-flight LLM stream on resume — the agent then errors out and
+  the usual retry path applies. Paused agents don't consume MAX_PARALLEL slots.
+- ✅ Implementation summaries: the implement prompt instructs the agent to
+  write `$KEY-summary.md` in the worktree root; at agent exit it is copied to
+  `$CONTEXT_DIR/$KEY-summary.md` and added to the worktree-local git exclude
+  so it never lands in a PR. The app shows it in the needs-review sheet.
+  Both `$KEY-analysis.md` and `$KEY-summary.md` get a footer appended at agent
+  exit: `*Generated with: <model> on <timestamp>*` (uses AGENT_MODEL). Re-runs
+  append another footer line.
+
+- ✅ Pause/resume is kill-and-continue (SIGSTOP wedges in-flight LLM streams).
+  `pause` = graceful TERM (session persisted); `resume` = `opencode run --continue`
+  in the worktree. `record_agent_finish` skips TERM-triggered exits while paused;
+  `ensure_worktree_config` regenerates missing sandbox/opencode.json.
+- ✅ Testing phase: `handzoff test KEY` (UI: testtube button / "Run tests") launches
+  a mode=test agent with TEST_PROMPT — runs unit tests unless the implementation
+  summary already covered them, Playwright screenshots for frontend repos, curl
+  for backend; writes `$KEY-test-report.md`; errorPhase=testing so retry re-runs tests.
+
+BACKLOG:
+- Brainstorm making the product universal — Windows support, work-management
+  tools beyond Jira, monetization options
+- Re-attempt richer hover styling (accent highlight) incrementally, verifying
+  each step against the autotest harness (`HANDZOFF_AUTOTEST=1`)

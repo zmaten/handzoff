@@ -1,0 +1,12 @@
+{
+  "custom": true,
+  "header": "<=30 char label",
+  "multiple": false,
+  "options": [
+    {
+      "description": "what choosing this means",
+      "label": "short label"
+    }
+  ],
+  "question": "the full question"
+}

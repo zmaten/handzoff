@@ -1,0 +1,18 @@
+{
+  "ABC-ANALYZED": {
+    "createdAt": 0,
+    "db": "$HANDZOFF_HOME/opencode/opencode/opencode.db",
+    "sessionId": "ses_fresh",
+    "stale": false,
+    "updatedAt": 0,
+    "worktree": "/repo/.worktrees/ABC-ANALYZED"
+  },
+  "ABC-OLD": {
+    "createdAt": 0,
+    "db": "",
+    "sessionId": "ses_stale",
+    "stale": true,
+    "updatedAt": 0,
+    "worktree": "/repo/.worktrees/ABC-OLD"
+  }
+}

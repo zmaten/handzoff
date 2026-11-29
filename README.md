@@ -1,0 +1,128 @@
+# Handzoff
+
+Hand your Jira tickets to coding agents, and keep an eye on them from the
+macOS menu bar.
+
+Handzoff downloads each assigned ticket (description and attachments), gives
+it its own git worktree and branch, and runs an [OpenCode](https://opencode.ai)
+agent on it in three phases you start with one click: **Analyze**,
+**Implement**, **Test**. The menu bar panel shows which tickets are running,
+which failed, and which are waiting for you — to review a change or to answer
+a question the agent stopped on.
+
+It has three parts:
+
+| Part | What it is |
+|---|---|
+| `engine/` | `handzoff`, a zsh CLI that does all the work: Jira, worktrees, agents |
+| `app/` | The menu bar app. It reads the engine's state and calls the CLI |
+| `raycast/` | A Raycast extension: search tickets and run the same actions |
+
+## Requirements
+
+- macOS 13 or later, with the Xcode Command Line Tools (`xcode-select --install`)
+- [OpenCode](https://opencode.ai) signed in to at least one model provider
+- [jarkdown](https://pypi.org/project/jarkdown/) (`pipx install jarkdown`) — exports a ticket to markdown
+- `jq` (`brew install jq`); `git`, `curl` and `sqlite3` ship with macOS
+- Optional: `pandoc`, to copy an analysis brief into Jira with its formatting
+- A Jira Cloud site and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens)
+
+## Install
+
+```sh
+git clone https://github.com/zmaten/handzoff.git && cd handzoff
+./install.sh
+```
+
+The installer links `handzoff` (and the short alias `hz`) into `~/.local/bin`,
+builds `Handzoff.app` into `~/Applications`, adds it to your login items and
+starts it. On a first install it also creates two files for you to fill in:
+
+1. `~/.config/handzoff/credentials.env` — your Jira domain, email and API token.
+2. `~/.config/handzoff/config.env` — set `WORKSPACE_ROOT` (the folder your
+   repos live in) and `REPO_MAP` (which repos belong to which Jira project):
+
+   ```sh
+   WORKSPACE_ROOT="$HOME/src"
+   REPO_MAP[PROJ]="backend,frontend"   # tickets PROJ-123 → ~/src/backend (primary), ~/src/frontend
+   ```
+
+Then check the setup:
+
+```sh
+handzoff check
+```
+
+Run `./install.sh` again to update after a `git pull`. It never overwrites
+your config or data. `HANDZOFF_NO_APP=1 ./install.sh` installs only the CLI.
+
+## Use
+
+Click the hands in the menu bar. Each row is a ticket; hover it for the actions.
+
+| Action | What the agent does | What it leaves |
+|---|---|---|
+| Analyze | Reads the ticket and the code. Changes nothing | `KEY-analysis.md`, the list of repos to change |
+| Implement | Makes the change in the ticket's worktrees | Uncommitted changes, `KEY-summary.md` |
+| Test | Runs the tests and checks the result | `KEY-test-report.md` with a PASS / FAIL / INCONCLUSIVE verdict |
+| Prompt | Follows a free-form instruction of yours | Whatever you asked for |
+
+With the default prompts an agent leaves its changes uncommitted. Review the
+worktree (`<repo>/.worktrees/<KEY>`, branch `feat/<KEY>` or `fix/<KEY>`), then
+commit and open the pull request yourself. A bare `git push` in a ticket
+worktree only ever publishes the ticket's own branch.
+
+When an agent cannot decide something on its own it stops and asks; the row
+moves to the Inbox, and your answer resumes the same session.
+
+Everything the app does is also a CLI command — `handzoff help` lists them:
+
+```sh
+handzoff analyze PROJ-123
+handzoff implement PROJ-123
+handzoff run            # fetch assigned tickets and start agents for the new ones
+DRY_RUN=1 handzoff run  # show what would happen
+```
+
+The board's sections are JQL queries you edit in the app's Settings, along
+with the prompts, the repo map and the editor used to open worktrees.
+
+## What agents can touch
+
+Agents run headless, so they cannot ask for permission as they go. Handzoff
+confines them in two layers instead:
+
+- **OpenCode permissions** (`opencode.json` in the worktree): reading the
+  workspace is allowed, editing is allowed only inside the ticket's worktrees.
+- **macOS sandbox** (`sandbox-exec`): the agent process can read anything your
+  user can, but can write only to the ticket's worktrees, temp directories,
+  `~/Library`, and the `~/.npm` and `~/.nuget` caches. Add your toolchain's
+  caches with `SANDBOX_WRITE_DIRS` in `config.env`.
+
+The sandbox limits writes, not reads or network access: an agent can read
+files outside the workspace and can reach the internet. Do not point it at
+tickets or repositories you would not trust a contractor with.
+
+## Where things live
+
+| Data | Location |
+|---|---|
+| Config, credentials | `~/.config/handzoff/` |
+| Agent state, sessions, settings saved from the app | `~/.local/share/handzoff/` |
+| Ticket context (markdown, attachments, analyses, reports) | `<WORKSPACE_ROOT>/.jira-context/` |
+| Worktrees | `<repo>/.worktrees/<KEY>/` — add `.worktrees/` to the repo's `.gitignore` |
+
+Paths must not contain spaces.
+
+## Develop
+
+```sh
+./test.sh        # engine syntax, engine ↔ app contract, engine smoke test, Swift tests, Raycast build
+./install.sh     # build, install and relaunch the app
+```
+
+`AGENTS.md` has the architecture notes and the pitfalls already hit once.
+
+## License
+
+MIT — see `LICENSE`.

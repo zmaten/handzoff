@@ -1,0 +1,488 @@
+import Cocoa
+import HandzoffCore
+import Combine
+import SwiftUI
+
+// AppKit shell: MenuBarExtra's hosting view crashes on macOS 26
+// (AttributeGraph precondition during layout), so drive an NSStatusItem directly.
+
+/// A borderless NSPanel returns `canBecomeKey == false` by default, which
+/// prevents any text input (the search field). Allow key status so controls
+/// hosted in the panel can take focus and receive keystrokes.
+final class KeyablePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    let store = Store()
+    private let notifier = Notifier.shared
+    var statusItem: NSStatusItem?
+    var panel: NSPanel?
+    var clickMonitor: Any?
+    /// Top edge of the panel, held constant when the window grows downward.
+    private var panelTopY: CGFloat = 0
+    /// Last content-derived height we applied. Auto-fit only reacts when this
+    /// changes, so it never fights a manual resize.
+    private var lastContentHeight: CGFloat = 0
+    /// True while the user is dragging a window edge.
+    private var isLiveResizing = false
+    private var autotestRounds = 0
+    /// Autotest only: the panel's root view, rendered to a PNG at the end of a
+    /// run so visual changes can be reviewed without a visible window.
+    private var snapshotSource: AnyView?
+    private var cancellable: AnyCancellable?
+    private var snapshotCancellable: AnyCancellable?
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls where !RaycastBridge.handle(url, store: store) {
+            if url.host == "open", panel?.isVisible != true { togglePanel() }
+        }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        if CommandLine.arguments.contains("--version") {
+            print(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") ?? "dev")
+            exit(0)
+        }
+        if CommandLine.arguments.contains("--config-check") {
+            let c = store.config
+            print("site=\(c.site) email=\(c.email) token=\(c.token.isEmpty ? "MISSING" : "set")")
+            print("jql=\(c.jql)")
+            print("stateDir=\(c.stateDir)")
+            print("config=\(AppPaths.configFile)")
+            print("cli=\(AppPaths.script)")
+            print("valid=\(c.isValid)")
+            print("workspaceRoot=\(store.workspaceRoot)")
+            print("contextDir=\(store.contextDir)")
+            for project in c.repoMap.keys.sorted() {
+                print("repos(\(project))=\(c.repos(for: project + "-0"))")
+            }
+            let agents = AgentsFile.load(from: c.stateDir)
+            let classified = AgentsFile.classify(entries: agents.entries)
+            print("agents=\(agents.entries)")
+            print("live=\(classified.live.sorted()) failed=\(classified.failed.sorted())")
+            exit(0)
+        }
+
+        // Renders every status-item state on light and dark menu bars:
+        //   Handzoff --menubar-preview /tmp/menubar.png
+        if let i = CommandLine.arguments.firstIndex(of: "--menubar-preview") {
+            let out = CommandLine.arguments.indices.contains(i + 1)
+                ? CommandLine.arguments[i + 1] : NSTemporaryDirectory() + "menubar.png"
+            Self.writeMenubarPreview(to: out)
+            print("menubar preview \(out)")
+            exit(0)
+        }
+        if CommandLine.arguments.contains("--offline-check") {
+            Task { @MainActor in
+                await store.refreshJira()
+                for result in store.sectionResults {
+                    print("\(result.section.name): \(result.tickets.count) cached=\(result.cachedAt != nil) error=\(result.error ?? "-")")
+                }
+                print("offline=\(store.isOffline)")
+                exit(0)
+            }
+            return
+        }
+
+        store.startTimers()
+
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.action = #selector(togglePanel)
+        item.button?.target = self
+        statusItem = item
+        updateButton()
+
+        cancellable = store.objectWillChange
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in Task { @MainActor in self?.updateButton() } }
+        // the autotest injects synthetic tickets; they must never reach the
+        // real Raycast snapshot
+        let autotest = ProcessInfo.processInfo.environment["HANDZOFF_AUTOTEST"] == "1"
+        if !autotest {
+            snapshotCancellable = store.objectWillChange
+                .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
+                .sink { [weak self] _ in
+                    Task { @MainActor in
+                        guard let self else { return }
+                        RaycastBridge.writeSnapshot(self.store)
+                    }
+                }
+            RaycastBridge.writeSnapshot(store)
+        }
+
+        notifier.onAnalyze = { [weak self] key in
+            self?.store.startAnalyzeByKey(key)
+        }
+        notifier.onFinish = { [weak self] key in
+            self?.store.finishByKey(key)
+        }
+        notifier.activate()
+
+        if autotest { startAutotest() }
+    }
+
+    /// Headless reproduction harness: opens the panel and churns ticket state
+    /// exactly like a fetch completion would. Exits 0 after surviving 30 updates.
+    private func startAutotest() {
+        print("AUTOTEST start")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            print("AUTOTEST showing panel")
+            self?.togglePanel()
+        }
+        autotestRounds = 0
+        // a scheduled timer fires on the main run loop
+        Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.autotestRounds += 1
+                print("AUTOTEST round \(self.autotestRounds)")
+                self.store.testInject(round: self.autotestRounds)
+                guard self.autotestRounds >= 30 else { return }
+                self.writeSnapshot()
+                print("AUTOTEST PASSED")
+                exit(0)
+            }
+        }
+    }
+
+    /// Autotest only: render the panel content to a PNG so a run leaves a
+    /// reviewable image even when no window can stay on screen. Uses a real
+    /// hosting view off screen because ImageRenderer cannot draw AppKit-backed
+    /// controls.
+    private func writeSnapshot() {
+        guard let source = snapshotSource else { return }
+        let hosting = NSHostingView(rootView: source)
+        let height = min(max(hosting.fittingSize.height, 300), 2400)
+        // the panel is clear over the desktop; give the snapshot a plain dark
+        // backdrop so the rows preview the way they read on the glass
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: height))
+        container.appearance = NSAppearance(named: .darkAqua)
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor(white: 0.17, alpha: 1).cgColor
+        hosting.frame = container.bounds
+        container.addSubview(hosting)
+        let window = NSWindow(contentRect: container.frame,
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = container
+        window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+        window.orderFront(nil)
+        container.layoutSubtreeIfNeeded()
+        guard let rep = container.bitmapImageRepForCachingDisplay(in: container.bounds) else { return }
+        container.cacheDisplay(in: container.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+        let path = ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT"]
+            ?? NSTemporaryDirectory() + "handzoff-autotest.png"
+        guard (try? png.write(to: URL(fileURLWithPath: path))) != nil else { return }
+        print("AUTOTEST snapshot \(path) \(Int(rep.size.width))x\(Int(rep.size.height))")
+    }
+
+    @objc private func togglePanel() {
+        if let panel, panel.isVisible {
+            hidePanel()
+            return
+        }
+        guard let button = statusItem?.button, let window = button.window,
+              let screenFrame = window.screen?.visibleFrame else { return }
+
+        let rootView = PanelView(onResizeContent: { [weak self] height in
+            self?.resizePanel(toContentHeight: height)
+        }).environmentObject(store)
+        snapshotSource = AnyView(rootView)
+        let hosting = NSHostingView(rootView: rootView)
+        let ideal = hosting.fittingSize
+        // the first measurement can be the whole list (Archive); clamp it like
+        // every later resize so the panel never outgrows the screen
+        let available = window.frame.minY - 8 - screenFrame.minY
+        let size = NSSize(width: max(ideal.width, 480),
+                          height: min(max(ideal.height, 300), Self.maxHeight(available: available)))
+
+        // anchor centered under the status icon, fully below the menu bar
+        let iconFrame = window.frame
+        var x = iconFrame.midX - size.width / 2
+        x = max(screenFrame.minX + 4, min(x, screenFrame.maxX - size.width - 4))
+        let y = iconFrame.minY - size.height - 8
+        let rect = NSRect(x: x, y: y, width: size.width, height: size.height)
+        panelTopY = rect.maxY
+
+        let panel = KeyablePanel(contentRect: rect,
+                            styleMask: [.borderless, .nonactivatingPanel, .resizable],
+                            backing: .buffered, defer: false)
+        panel.level = .statusBar
+        panel.isReleasedWhenClosed = false
+        panel.backgroundColor = .clear
+        // glass can only sample what is behind the window if it is not opaque
+        panel.isOpaque = false
+        panel.hasShadow = false
+        panel.delegate = self
+        // fresh baseline: let the first content measurement size this panel
+        lastContentHeight = 0
+        // Liquid Glass on macOS 26+, rounded masked layer before that
+        panel.contentView = LiquidGlass.container(around: hosting, size: size)
+        panel.initialFirstResponder = nil
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        // Opening the panel must not focus the search field; clear the field's
+        // automatic first-responder status once layout has settled.
+        panel.makeFirstResponder(nil)
+        DispatchQueue.main.async { panel.makeFirstResponder(nil) }
+        self.panel = panel
+
+        clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor in self?.hidePanel() }
+        }
+    }
+
+    /// Grows or shrinks the panel so the ticket list needs no scrolling, keeping
+    /// the top edge pinned under the menu bar and clamping to the screen.
+    /// A menu bar panel stays a glanceable surface: it grows with its list
+    /// up to a comfortable height and scrolls beyond that, never past the
+    /// space below the menu bar.
+    private static func maxHeight(available: CGFloat) -> CGFloat {
+        max(300, min(available, 760))
+    }
+
+    private func resizePanel(toContentHeight desired: CGFloat) {
+        guard let panel, panel.isVisible else { return }
+        // never interfere with an in-progress drag
+        guard !isLiveResizing else { return }
+        guard let screen = panel.screen?.visibleFrame ?? statusItem?.button?.window?.screen?.visibleFrame
+        else { return }
+
+        // space available below the panel's fixed top edge
+        let maxHeight = Self.maxHeight(available: panelTopY - screen.minY)
+        let height = min(max(desired, 300), maxHeight)
+        // only react to a change in the *content-derived* height; a manual
+        // resize leaves that untouched, so the user's size sticks
+        guard abs(height - lastContentHeight) > 0.5 else { return }
+        lastContentHeight = height
+
+        var frame = panel.frame
+        frame.origin.y = panelTopY - height
+        frame.size.height = height
+        panel.setFrame(frame, display: true, animate: false)
+    }
+
+    func windowWillStartLiveResize(_ notification: Notification) {
+        isLiveResizing = true
+    }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        isLiveResizing = false
+    }
+
+    private func hidePanel() {
+        panel?.orderOut(nil)
+        if let monitor = clickMonitor { NSEvent.removeMonitor(monitor) }
+        clickMonitor = nil
+    }
+
+    func updateButton() {
+        guard let button = statusItem?.button else { return }
+        let visibleKeys = Set(store.visibleTickets.map(\.key))
+        let failed = store.failedAgents.intersection(visibleKeys).count
+        let waiting = store.waitingAgents.intersection(visibleKeys).count
+        let review = store.needsReviewKeys.intersection(visibleKeys).count
+        // same grammar as the rows: the dot only ever names the tone that
+        // outranks the others, never a private menubar palette
+        menubarState = (store.menuCount, store.workingCount > 0, failed > 0,
+                        waiting + review > 0, store.newTicketGlow)
+        // only the pure running state pulses; failure and needs-you outrank it
+        // running outranks every other state, so it always pulses
+        let pulsing = store.workingCount > 0
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if pulsing && pulseTimer == nil {
+            let timer = Timer(timeInterval: 1.0 / 15, repeats: true) { [weak self] _ in
+                Task { @MainActor in self?.drawMenubar() }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            pulseTimer = timer
+        } else if !pulsing {
+            pulseTimer?.invalidate()
+            pulseTimer = nil
+        }
+        drawMenubar()
+        button.toolTip = """
+            \(store.menuCount) open · \(store.workingCount) running · \
+            \(failed) failed · \(waiting) needs input · \(review) needs review
+            """
+    }
+
+    private var menubarState: (count: Int, working: Bool, failed: Bool, attention: Bool, glow: Bool)?
+    private var pulseTimer: Timer?
+
+    /// One full breath of the running glow, in seconds.
+    static let pulsePeriod: Double = 2.4
+
+    private func drawMenubar() {
+        guard let button = statusItem?.button, let s = menubarState else { return }
+        // smooth 0…1…0 breath; steady full glow when not pulsing
+        let phase = Date().timeIntervalSinceReferenceDate / Self.pulsePeriod
+        let pulse = pulseTimer == nil ? 1 : CGFloat(0.5 - 0.5 * cos(2 * .pi * phase))
+        button.image = Self.menubarImage(count: s.count, working: s.working, failed: s.failed,
+                                         attention: s.attention, glow: s.glow, pulse: pulse)
+    }
+
+    // regenerating the image only on change keeps the status item cheap
+    private static var imageCache: (key: Int, working: Bool, failed: Bool,
+                                    attention: Bool, glow: Bool, pulse: Int, image: NSImage)?
+
+    static func writeMenubarPreview(to path: String) {
+        let states: [(String, Int, Bool, Bool, Bool, CGFloat)] = [
+            ("quiet", 7, false, false, false, 1), ("running, glow low", 7, true, false, false, 0),
+            ("running, glow high", 7, true, false, false, 1),
+            ("attention", 12, false, false, true, 1), ("failed", 12, false, true, false, 1),
+            ("running + failed + needs you", 12, true, true, true, 1),
+        ]
+        let scale: CGFloat = 4, cell: CGFloat = 70
+        let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(cell * CGFloat(states.count) * scale),
+                                   pixelsHigh: Int(22 * 2 * scale), bitsPerSample: 8, samplesPerPixel: 4,
+                                   hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                   bytesPerRow: 0, bitsPerPixel: 0)!
+        rep.size = NSSize(width: cell * CGFloat(states.count), height: 44)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        for (row, (name, bar)) in [("darkAqua", NSColor(white: 0.16, alpha: 1)),
+                                   ("aqua", NSColor(white: 0.93, alpha: 1))].enumerated() {
+            NSAppearance(named: NSAppearance.Name(rawValue: "NSAppearanceName" + name.prefix(1).uppercased()
+                                                  + name.dropFirst()))?.performAsCurrentDrawingAppearance {
+                bar.setFill(); NSRect(x: 0, y: CGFloat(row) * 22, width: cell * CGFloat(states.count), height: 22).fill()
+                for (col, state) in states.enumerated() {
+                    imageCache = nil
+                    let image = menubarImage(count: state.1, working: state.2, failed: state.3,
+                                             attention: state.4, glow: false, pulse: state.5)
+                    image.draw(at: NSPoint(x: CGFloat(col) * cell + 8, y: CGFloat(row) * 22),
+                               from: .zero, operation: .sourceOver, fraction: 1)
+                }
+            }
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        imageCache = nil
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    }
+
+    /// The app's raised-hands artwork as a vector path (HandsGlyph is
+    /// generated from Icon/handzoff-source.svg by icon-gen).
+    private static let handsPath = SVGPath.cgPath(HandsGlyph.pathData,
+                                                  flipHeight: CGFloat(HandsGlyph.viewBoxHeight))
+
+    /// `pulse` (0…1) drives the running state: glow strength and the hands'
+    /// blend from the menu bar colour (0) to blue (1). Other states ignore it.
+    static func menubarImage(count: Int, working: Bool, failed: Bool,
+                             attention: Bool, glow: Bool, pulse: CGFloat = 1) -> NSImage {
+        let pulseStep = Int((pulse * 20).rounded())
+        if let cached = imageCache, cached.key == count, cached.working == working,
+           cached.failed == failed, cached.attention == attention, cached.glow == glow,
+           cached.pulse == pulseStep {
+            return cached.image
+        }
+        // tone of the hands: failure outranks attention, attention outranks
+        // running, quiet follows the menu bar
+        // the same tone colours as the rows (TicketState+UI.swift), resolved for
+        // the dark panel they are seen in, so the menu bar never has its own palette
+        func rowColor(_ tone: StateTone) -> NSColor {
+            var color = NSColor(tone.color)
+            NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+                color = NSColor(tone.color).usingColorSpace(.sRGB) ?? color
+            }
+            return color
+        }
+        // the hands show one state: running outranks failure, failure outranks
+        // needs-you. Running and failed colour the hands; needs-you keeps them
+        // neutral and only glows, so it reads as a nudge. A failure while
+        // agents run still shows in the red count.
+        let tone: NSColor? = working ? rowColor(.running) : failed ? rowColor(.error) : nil
+        let glowTone: NSColor? = working ? rowColor(.running) : failed ? rowColor(.error)
+            : attention ? rowColor(.attention) : nil
+        let countText = NSAttributedString(
+            string: "\(count)",
+            attributes: [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: failed ? .semibold : .regular),
+                .foregroundColor: failed ? rowColor(.error) : NSColor.textColor,
+            ]
+        )
+        let glyphWidth: CGFloat = 22
+        let gap: CGFloat = 4
+        let width = ceil(1 + glyphWidth + gap + countText.size().width + 1)
+        let image = NSImage(size: NSSize(width: width, height: 22), flipped: false) { _ in
+            NSGraphicsContext.saveGraphicsState()
+            if glow {
+                let halo = NSShadow()
+                halo.shadowColor = NSColor.textColor.withAlphaComponent(0.9)
+                halo.shadowBlurRadius = 4
+                halo.shadowOffset = .zero
+                halo.set()
+            }
+            if let hands = handsPath {
+                // scale the artwork's tight bounds to the glyph width, centred
+                let b = hands.boundingBoxOfPath
+                let k = glyphWidth / b.width
+                var t = CGAffineTransform(translationX: 1, y: (22 - b.height * k) / 2)
+                    .scaledBy(x: k, y: k)
+                    .translatedBy(x: -b.minX, y: -b.minY)
+                if let placed = hands.copy(using: &t), let ctx = NSGraphicsContext.current?.cgContext {
+                    NSGraphicsContext.saveGraphicsState()
+                    if let glowTone {
+                        // running and needs-you share the strong halo; running
+                        // breathes between faint and full, failure stays steady
+                        let strong = working || !failed
+                        let breath = working ? 0.25 + 0.75 * pulse : 1
+                        let shine = NSShadow()
+                        shine.shadowColor = glowTone.withAlphaComponent((strong ? 0.95 : 0.55) * breath)
+                        shine.shadowBlurRadius = strong ? 3.5 : 2.5
+                        shine.shadowOffset = .zero
+                        shine.set()
+                    }
+                    ctx.addPath(placed)
+                    // running: the hands breathe from the menu bar colour to blue
+                    // in step with the glow; other states hold their colour
+                    var fill = tone ?? NSColor.textColor
+                    if working, let tone,
+                       let base = NSColor.textColor.usingColorSpace(.sRGB),
+                       let blended = base.blended(withFraction: pulse, of: tone) {
+                        fill = blended
+                    }
+                    ctx.setFillColor(fill.cgColor)
+                    ctx.fillPath()
+                    NSGraphicsContext.restoreGraphicsState()
+                }
+            }
+            countText.draw(at: NSPoint(x: 1 + glyphWidth + gap, y: 4))
+            NSGraphicsContext.restoreGraphicsState()
+            return true
+        }
+        image.isTemplate = false
+        imageCache = (count, working, failed, attention, glow, pulseStep, image)
+        return image
+    }
+}
+
+let app = NSApplication.shared
+let delegate = MainActor.assumeIsolated { AppDelegate() }
+app.delegate = delegate
+app.setActivationPolicy(.accessory)
+// An accessory app has no menu bar of its own, but standard editing shortcuts
+// (Cmd+V/C/X/A/Z) are dispatched through NSApp.mainMenu key equivalents. Without
+// an Edit menu, text fields such as the custom prompt editor cannot paste.
+MainActor.assumeIsolated { app.mainMenu = makeEditMenu() }
+app.run()
+
+@MainActor
+func makeEditMenu() -> NSMenu {
+    let main = NSMenu()
+    let editItem = NSMenuItem()
+    main.addItem(editItem)
+    let edit = NSMenu(title: "Edit")
+    edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+    let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+    redo.keyEquivalentModifierMask = [.command, .shift]
+    edit.addItem(.separator())
+    edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    editItem.submenu = edit
+    return main
+}

@@ -1,0 +1,4 @@
+config.env
+state/
+.oc-data/
+*.log

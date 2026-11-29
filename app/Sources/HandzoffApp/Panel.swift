@@ -1,0 +1,1506 @@
+import SwiftUI
+import HandzoffCore
+
+// Stability rules learned from AttributeGraph crashes on macOS 26:
+// - never insert/remove views conditionally during layout — toggle opacity/frame
+// - no self-updating Text(_, style: .time)
+// - row .help() tooltips and the explicit shimmer animation are fine in the
+//   NSPanel shell (see main.swift); re-run HANDZOFF_AUTOTEST=1 after adding more
+
+/// Measured heights used to grow the panel to fit the full ticket list.
+private struct PanelMetrics: Equatable {
+    var total: CGFloat = 0
+    var scroll: CGFloat = 0
+    var content: CGFloat = 0
+}
+
+private struct PanelMetricsKey: PreferenceKey {
+    static let defaultValue = PanelMetrics()
+    static func reduce(value: inout PanelMetrics, nextValue: () -> PanelMetrics) {
+        let next = nextValue()
+        if next.total > 0 { value.total = next.total }
+        if next.scroll > 0 { value.scroll = next.scroll }
+        if next.content > 0 { value.content = next.content }
+    }
+}
+
+private enum PanelMode: String, CaseIterable, Identifiable {
+    case inbox, board, archive
+    var id: String { rawValue }
+}
+
+struct PanelView: View {
+    /// Called with the height the window needs to show every ticket without
+    /// scrolling. Nil when the view is hosted somewhere that can't resize.
+    var onResizeContent: ((CGFloat) -> Void)?
+    @UEnvironmentObject var store: Store
+    // HANDZOFF_SNAPSHOT_TAB lets the autotest snapshot capture any tab
+    @UState private var viewMode: PanelMode = PanelMode(
+        rawValue: ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT_TAB"] ?? "") ?? .board
+    @UState private var showSettings = false
+    @UState private var summaryTicket: Ticket?
+    @UState private var errorPopupTicket: Ticket?
+    @UState private var questionTicket: Ticket?
+    @UState private var promptTicket: Ticket?
+    @UState private var showPalette = false
+    @UState private var searchText = ""
+    /// Sections whose untouched ("Not started") rows are unfolded.
+    @UState private var expandedQueued: Set<String> = []
+    @FocusState private var searchFocused: Bool
+    @UState private var onlineMode = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let error = store.lastError {
+                HStack(spacing: 8) {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                    Spacer()
+                    Button("Retry") { Task { await store.refreshJira() } }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+                .padding(8)
+            }
+            if let script = store.scriptStatus, script.exit != 0 {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.octagon.fill")
+                        .foregroundStyle(.red)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("handzoff failed (exit \(script.exit))")
+                            .font(.caption.bold())
+                            .foregroundStyle(.red)
+                        if !script.error.isEmpty {
+                            Text(script.error)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(8)
+            }
+            if store.isOffline {
+                HStack(spacing: 8) {
+                    Image(systemName: "wifi.slash")
+                        .foregroundStyle(.orange)
+                    Text("Offline — showing cached tickets where available")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Retry") { Task { await store.refreshJira() } }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+                .padding(8)
+            }
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("Search tickets", text: $searchText)
+                    .textFieldStyle(.plain)
+                    .font(.callout)
+                    .focused($searchFocused)
+                    .onSubmit { runOnlineSearch() }
+                if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Button {
+                        runOnlineSearch()
+                    } label: {
+                        if store.isSearching {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else {
+                            Image(systemName: "plus.magnifyingglass")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(store.isSearching)
+                    .help("Search Jira and add tickets")
+                }
+                Button {
+                    searchText = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .opacity(searchText.isEmpty ? 0 : 1)
+                .disabled(searchText.isEmpty)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                Capsule().fill(searchFocused
+                               ? Color.secondary.opacity(0.14)
+                               : Color.clear)
+            )
+            .overlay(
+                Capsule().stroke(searchFocused
+                                 ? Color.accentColor.opacity(0.55)
+                                 : Color.secondary.opacity(0.16),
+                                 lineWidth: 1)
+            )
+            .padding(.horizontal, 8)
+            .padding(.top, 8)
+            .onChange(of: searchText) { _ in
+                if onlineMode {
+                    onlineMode = false
+                    store.clearSearch()
+                }
+            }
+            HStack(spacing: 2) {
+                modeButton(.inbox, title: "Inbox", count: store.inboxCount)
+                modeButton(.board, title: "Board", count: nil)
+                modeButton(.archive, title: "Archive", count: nil)
+            }
+            .padding(2)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Color.secondary.opacity(0.12)))
+            .padding(.horizontal, 8)
+            .padding(.top, 4)
+            if !onlineMode && viewMode == .board
+                && store.sections.isEmpty
+                && store.manualSectionTickets.isEmpty
+                && store.snoozedTickets.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("No sections configured")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    Button("Add a section in Settings") { showSettings = true }
+                        .buttonStyle(.link)
+                        .font(.callout)
+                }
+                .padding(12)
+            } else if !onlineMode && viewMode == .inbox && store.inboxCount == 0 {
+                Text(inboxEmptyText)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(12)
+            } else if !onlineMode && viewMode == .archive
+                        && store.settledArchiveTickets.isEmpty {
+                Text("Archive is empty.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(12)
+            } else if !onlineMode && viewMode == .board
+                        && store.sectionResults.isEmpty && !store.sections.isEmpty {
+                Text("Loading tickets…")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(12)
+            } else {
+                ScrollView {
+                    VStack(spacing: 2) {
+                        if onlineMode {
+                            onlineSearchResults
+                        } else {
+                            switch viewMode {
+                            case .inbox: inboxView
+                            case .board: localTickets
+                            case .archive: archiveView
+                            }
+                        }
+                    }
+                    .padding(6)
+                    .background(GeometryReader { geo in
+                        Color.clear.preference(
+                            key: PanelMetricsKey.self,
+                            value: PanelMetrics(total: 0, scroll: 0, content: geo.size.height))
+                    })
+                }
+                .frame(maxHeight: .infinity)
+                .background(GeometryReader { geo in
+                    Color.clear.preference(
+                        key: PanelMetricsKey.self,
+                        value: PanelMetrics(total: 0, scroll: geo.size.height, content: 0))
+                })
+            }
+            if let undo = store.settleUndo {
+                HStack(spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                    Text("Settled \(undo.ticket.key)")
+                        .font(.caption)
+                    Spacer()
+                    Button("Undo") { store.undoSettle() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.secondary.opacity(0.08))
+            }
+            Divider()
+            HStack(spacing: 8) {
+                Button {
+                    store.refreshLocal()
+                    Task { await store.refreshJira() }
+                } label: {
+                    // icon-only so it matches the settings button exactly; the
+                    // last-refresh time lives in the tooltip
+                    Image(systemName: "arrow.clockwise")
+                        .frame(width: Self.footerIconWidth)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help(lastRefreshTooltip)
+
+                ModelPickerButton(title: store.selectedModel,
+                                  name: store.modelNames[store.selectedModel]) { view in
+                    ModelPickerPresenter.shared.present(
+                        from: view,
+                        available: store.availableModels,
+                        recent: store.recentModels,
+                        current: store.selectedModel,
+                        names: store.modelNames,
+                        onSelect: { store.selectModel($0) }
+                    )
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .controlSize(.small)
+
+                Button {
+                    showSettings = true
+                } label: {
+                    Image(systemName: "gearshape")
+                        .frame(width: Self.footerIconWidth)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Settings")
+            }
+            .padding(8)
+        }
+        .frame(minWidth: 440, idealWidth: 480, minHeight: 260)
+        .background(panelBackground)
+        .background(GeometryReader { geo in
+            Color.clear.preference(
+                key: PanelMetricsKey.self,
+                value: PanelMetrics(total: geo.size.height, scroll: 0, content: 0))
+        })
+        .onPreferenceChange(PanelMetricsKey.self) { metrics in
+            guard let onResizeContent,
+                  metrics.total > 0, metrics.scroll > 0, metrics.content > 0 else { return }
+            // height the window needs so the list renders without scrolling
+            let desired = metrics.total - metrics.scroll + metrics.content
+            // leave the layout pass before resizing the hosting window
+            DispatchQueue.main.async { onResizeContent(desired) }
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView()
+                .environmentObject(store)
+        }
+        .sheet(item: $summaryTicket) { ticket in
+            SummarySheetView(ticket: ticket)
+                .environmentObject(store)
+        }
+        .sheet(item: $errorPopupTicket) { ticket in
+            ErrorPopupView(ticket: ticket)
+                .environmentObject(store)
+        }
+        .sheet(item: $questionTicket) { ticket in
+            QuestionSheetView(ticket: ticket)
+                .environmentObject(store)
+        }
+        .sheet(item: $promptTicket) { ticket in
+            PromptSheetView(ticket: ticket)
+                .environmentObject(store)
+        }
+        .sheet(isPresented: $showPalette) {
+            CommandPaletteView()
+                .environmentObject(store)
+        }
+        .background(
+            Button("") { showPalette = true }
+                .keyboardShortcut("k", modifiers: .command)
+                .hidden()
+        )
+    }
+
+    private func modeButton(_ mode: PanelMode, title: String, count: Int?) -> some View {
+        let selected = viewMode == mode
+        return Button {
+            viewMode = mode
+            searchFocused = false
+        } label: {
+            HStack(spacing: 5) {
+                Text(title)
+                if let count, count > 0 {
+                    Text("\(count)")
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .foregroundStyle(.primary)
+                        .background(Capsule().fill(selected
+                                                   ? Color.primary.opacity(0.22)
+                                                   : Color.secondary.opacity(0.25)))
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(selected ? Color.primary : Color.secondary)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 5)
+                .fill(selected ? Color.secondary.opacity(0.26) : Color.clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func matches(_ ticket: Ticket, _ query: String) -> Bool {
+        ticket.summary.localizedCaseInsensitiveContains(query)
+            || ticket.key.localizedCaseInsensitiveContains(query)
+    }
+
+    private func runOnlineSearch() {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        onlineMode = true
+        Task { await store.searchJira(query: query) }
+    }
+
+    @ViewBuilder
+    private var localTickets: some View {
+        let query = searchText.trimmingCharacters(in: .whitespaces)
+        let results = store.sectionResults.compactMap { result -> SectionResult? in
+            var copy = result
+            copy.tickets = result.tickets.filter {
+                !store.settledKeys.contains($0.key)
+                    && !store.hiddenKeys.contains($0.key)
+                    && !store.isSnoozed($0.key)
+                    && (query.isEmpty || matches($0, query))
+            }
+            guard !copy.tickets.isEmpty || copy.error != nil else { return nil }
+            return copy
+        }
+        let manual = store.manualSectionTickets.filter {
+            query.isEmpty || matches($0, query)
+        }
+        let snoozed = store.snoozedTickets.filter {
+            query.isEmpty || matches($0, query)
+        }
+        if results.isEmpty && manual.isEmpty && snoozed.isEmpty {
+            Text(query.isEmpty ? "No tickets" : "No matching tickets")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(6)
+        } else {
+            ForEach(results) { result in
+                let tickets = store.sortedByUrgency(result.tickets)
+                let collapsed = result.section.collapsible
+                    && store.collapsedSections.contains(result.section.id)
+                if result.section.collapsible {
+                    Button {
+                        store.toggleSectionCollapsed(result.section.id)
+                    } label: {
+                        sectionHeader(result.section.name, tickets: tickets,
+                                      chevron: collapsed ? "chevron.right" : "chevron.down",
+                                      cached: result.cachedAt != nil)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    sectionHeader(result.section.name, tickets: tickets,
+                                  cached: result.cachedAt != nil)
+                }
+                if let error = result.error {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 6)
+                        .padding(.bottom, 4)
+                } else if !collapsed {
+                    sectionRows(tickets, sectionKey: result.section.id.uuidString)
+                }
+            }
+            if !manual.isEmpty {
+                let tickets = store.sortedByUrgency(manual)
+                sectionHeader("Added manually", tickets: tickets)
+                sectionRows(tickets, sectionKey: "manual")
+            }
+            if !snoozed.isEmpty {
+                collapsibleSection("Snoozed", tickets: snoozed, id: Store.snoozedSection.id)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func collapsibleSection(_ name: String, tickets: [Ticket], id: UUID) -> some View {
+        let sorted = store.sortedByUrgency(tickets)
+        let collapsed = store.collapsedSections.contains(id)
+        Button {
+            store.toggleSectionCollapsed(id)
+        } label: {
+            sectionHeader(name, tickets: sorted,
+                          chevron: collapsed ? "chevron.right" : "chevron.down")
+        }
+        .buttonStyle(.plain)
+        if !collapsed {
+            sectionRows(sorted, sectionKey: id.uuidString)
+        }
+    }
+
+    @ViewBuilder
+    private var inboxView: some View {
+        let query = searchText.trimmingCharacters(in: .whitespaces)
+        let tickets = store.inboxTickets.filter {
+            query.isEmpty || matches($0, query)
+        }
+        if tickets.isEmpty {
+            Text(query.isEmpty ? inboxEmptyText : "No matching tickets")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(6)
+        } else {
+            let sorted = store.sortedByUrgency(tickets)
+            let usual = Self.usualStatus(sorted)
+            sectionHeader("Needs you", tickets: sorted)
+            ForEach(sorted) { row($0, usualStatus: usual) }
+        }
+    }
+
+    @ViewBuilder
+    private var archiveView: some View {
+        let query = searchText.trimmingCharacters(in: .whitespaces)
+        let tickets = store.settledArchiveTickets.filter {
+            !store.hiddenKeys.contains($0.key)
+                && (query.isEmpty || matches($0, query))
+        }
+        if tickets.isEmpty {
+            Text(query.isEmpty ? "Archive is empty." : "No matching settled tickets")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(6)
+        } else {
+            let sorted = store.sortedByUrgency(tickets)
+            sectionHeader("Archive", tickets: sorted, showCount: false, showStates: false)
+            sectionRows(sorted, grouped: false)
+        }
+    }
+
+    @ViewBuilder
+    private var onlineSearchResults: some View {
+        if store.isSearching && store.searchResults.isEmpty {
+            HStack(spacing: 6) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Searching Jira…")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(6)
+        } else if let error = store.searchError {
+            Text(error)
+                .font(.callout)
+                .foregroundStyle(.red)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(6)
+        } else if store.searchResults.isEmpty {
+            Text("No Jira results for \(searchText.trimmingCharacters(in: .whitespacesAndNewlines))")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(6)
+        } else {
+            HStack(spacing: 6) {
+                Text("JIRA SEARCH")
+                    .font(.caption2.bold())
+                Text("\(store.searchResults.count)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(.top, 8)
+            .padding(.bottom, 2)
+            .padding(.horizontal, 4)
+            ForEach(store.searchResults) { ticket in
+                SearchResultRow(
+                    ticket: ticket,
+                    added: store.isLocal(ticket.key),
+                    onAdd: { store.addTicket(ticket) }
+                )
+            }
+        }
+    }
+
+    // Both footer action buttons use the same icon box so the bordered shapes
+    // come out exactly the same size.
+    private static let footerIconWidth: CGFloat = 20
+
+    private var lastRefreshTooltip: String {
+        guard let date = store.lastRefresh else { return "Refresh" }
+        let time = date.formatted(date: .omitted, time: .shortened)
+        return "Last refresh \(time) — click to refresh"
+    }
+
+    private var inboxEmptyText: String {
+        store.settledArchiveCount > 0
+            ? "You're clear — \(store.settledArchiveCount) settled."
+            : "You're clear — nothing needs you."
+    }
+
+    /// Opaque fallback for systems without Liquid Glass. With glass, the content
+    /// must stay transparent or it paints over the material and hides it.
+    private var panelBackground: Color {
+        LiquidGlass.isAvailable ? .clear : Color(nsColor: .windowBackgroundColor)
+    }
+
+    /// One labelled cluster of a section's rows.
+    private struct RowGroup: Identifiable {
+        let title: String
+        var tickets: [Ticket]
+        var id: String { title }
+    }
+
+    /// Board grouping: who must act next, in the sort order. Rows arrive
+    /// sorted by urgency, so each group is one consecutive run.
+    private func groupTitle(_ state: TicketState) -> String {
+        if state.needsYou { return "Needs you" }
+        switch state {
+        case .tested: return "Verified"
+        case .analyzing, .implementing, .testing: return "Running"
+        case .settled: return "Settled"
+        default: return "Not started"
+        }
+    }
+
+    private func rowGroups(_ tickets: [Ticket]) -> [RowGroup] {
+        var groups: [RowGroup] = []
+        for ticket in tickets {
+            let title = groupTitle(store.state(for: ticket))
+            if groups.last?.title == title {
+                groups[groups.count - 1].tickets.append(ticket)
+            } else {
+                groups.append(RowGroup(title: title, tickets: [ticket]))
+            }
+        }
+        return groups
+    }
+
+    /// Untouched rows fold away once there are more than this many, so the
+    /// work in progress stays above the fold.
+    private static let queuedFoldThreshold = 2
+
+    /// A section's rows under small group captions ("Needs you", "Running",
+    /// …). The "Not started" group folds its plain queued rows; new tickets
+    /// stay visible. Archive passes `grouped: false` — it is one group.
+    @ViewBuilder
+    private func sectionRows(_ tickets: [Ticket], grouped: Bool = true, sectionKey: String = "") -> some View {
+        let usual = Self.usualStatus(tickets)
+        if !grouped {
+            ForEach(tickets) { row($0, usualStatus: usual) }
+        } else {
+            let searching = !searchText.trimmingCharacters(in: .whitespaces).isEmpty
+            ForEach(rowGroups(tickets)) { group in
+                let queued = group.tickets.filter { store.state(for: $0) == .idle }
+                let foldable = group.title == "Not started"
+                    && queued.count > Self.queuedFoldThreshold && !searching
+                let expanded = expandedQueued.contains(sectionKey)
+                groupCaption(group.title, count: group.tickets.count,
+                             fold: foldable ? (hidden: queued.count, expanded: expanded) : nil,
+                             toggle: {
+                                 if expanded { expandedQueued.remove(sectionKey) }
+                                 else { expandedQueued.insert(sectionKey) }
+                             })
+                let shown = foldable && !expanded
+                    ? group.tickets.filter { store.state(for: $0) != .idle }
+                    : group.tickets
+                ForEach(shown) { row($0, usualStatus: usual) }
+            }
+        }
+    }
+
+    /// Subordinate to the section header: sentence case, aligned with the
+    /// rows' text column. A folded group offers to show what it hides.
+    private func groupCaption(_ title: String, count: Int,
+                              fold: (hidden: Int, expanded: Bool)?,
+                              toggle: @escaping () -> Void) -> some View {
+        HStack(spacing: 5) {
+            Text(title)
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(.secondary)
+            Text("\(count)")
+                .font(.caption2)
+                .monospacedDigit()
+                .foregroundStyle(.tertiary)
+            Spacer()
+            if let fold {
+                Button(action: toggle) {
+                    HStack(spacing: 3) {
+                        Text(fold.expanded ? "Hide \(fold.hidden) queued" : "Show \(fold.hidden) queued")
+                        Image(systemName: fold.expanded ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 8, weight: .semibold))
+                    }
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        // the rows' text column: padding 8 + meter 3 + 8 + icon 18 + 8
+        .padding(.leading, 45)
+        .padding(.trailing, 8)
+        .padding(.top, 6)
+        .padding(.bottom, 1)
+    }
+
+    /// The Jira status most of a group shares, when it is the majority; rows
+    /// in that status hide their pill so only the exceptions show one.
+    static func usualStatus(_ tickets: [Ticket]) -> String? {
+        guard tickets.count > 1 else { return nil }
+        let counts = Dictionary(grouping: tickets.map(\.status).filter { !$0.isEmpty }, by: { $0 })
+            .mapValues(\.count)
+        guard let top = counts.max(by: { $0.value < $1.value }),
+              top.value * 2 > tickets.count else { return nil }
+        return top.key
+    }
+
+    private static let countDotLift: CGFloat = 1.5
+
+    private func sectionHeader(_ title: String, tickets: [Ticket],
+                               chevron: String? = nil, cached: Bool = false,
+                               showCount: Bool = true, showStates: Bool = true) -> some View {
+        let working = tickets.count {
+            store.activeAgents.contains($0.key) || store.pendingActions[$0.key] != nil
+        }
+        let failed = tickets.count { store.failedAgents.contains($0.key) }
+        let inconclusive = tickets.count { store.inconclusiveAgents.contains($0.key) }
+        let waiting = tickets.count { store.waitingAgents.contains($0.key) && !store.settledKeys.contains($0.key) }
+        let review = tickets.count { store.needsReviewKeys.contains($0.key) && !store.settledKeys.contains($0.key) }
+        var parts: [(String, Color)] = []
+        if failed > 0 { parts.append(("\(failed) failed", TicketState.failed.color)) }
+        if inconclusive > 0 { parts.append(("\(inconclusive) inconclusive", TicketState.inconclusive.color)) }
+        if waiting > 0 { parts.append(("\(waiting) input", TicketState.needsInput.color)) }
+        if review > 0 { parts.append(("\(review) review", TicketState.needsReview.color)) }
+        if working > 0 { parts.append(("\(working) running", TicketState.implementing.color)) }
+        if !showStates { parts = [] }
+
+        // each count carries the tone of the rows it counts, so the header
+        // speaks the same language as the list and no number borrows a
+        // neighbouring status's hue
+        // a coloured dot keys each count to its rows' tone; the words stay
+        // secondary so the header does not out-shout the list
+        var counts = Text("")
+        for (index, part) in parts.enumerated() {
+            if index > 0 { counts = counts + Text("  ") }
+            counts = counts
+                // a 6 pt symbol centres on its own small font, below the
+                // 10 pt label's midline; lift it onto the label's centre
+                + Text(Image(systemName: "circle.fill")).font(.system(size: 6))
+                    .baselineOffset(Self.countDotLift).foregroundColor(part.1)
+                + Text(" " + part.0).foregroundColor(.secondary)
+        }
+
+        return HStack(spacing: 6) {
+            if let chevron {
+                Image(systemName: chevron)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Text(title.uppercased())
+                .font(.caption2.weight(.semibold))
+                .tracking(0.4)
+                .foregroundStyle(.secondary)
+            if cached {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .help("Cached — last successful fetch")
+            }
+            if showCount {
+                Text("\(tickets.count)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            if !parts.isEmpty {
+                // one line, always: with every tone present the counts used
+                // to wrap under the section title
+                counts.font(.caption2)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(-1)
+            }
+            Spacer()
+        }
+        .padding(.top, 12)
+        .padding(.bottom, 4)
+        .padding(.horizontal, 8)
+        .contentShape(Rectangle())
+    }
+
+    private func row(_ ticket: Ticket, usualStatus: String? = nil) -> some View {
+        TicketRow(
+            ticket: ticket,
+            state: store.state(for: ticket),
+            isNew: store.newKeys.contains(ticket.key),
+            settled: store.settledKeys.contains(ticket.key),
+            settledAge: store.settledAge(for: ticket.key),
+            snoozed: store.isSnoozed(ticket.key),
+            logTail: store.logTails[ticket.key],
+            progress: store.progress(for: ticket),
+            paused: store.pausedAgents.contains(ticket.key),
+            media: store.mediaAttachments[ticket.key] ?? MediaInfo(photos: 0, videos: 0),
+            onAnalyze: { store.startAnalyze(ticket) },
+            onImplement: { store.startImplement(ticket) },
+            onTest: { store.startTest(ticket) },
+            onPrompt: { promptTicket = ticket },
+            onJira: { store.openJira(ticket.key) },
+            onToggleSettled: { store.toggleSettled(ticket) },
+            onSnooze: { store.snooze(ticket, hours: $0) },
+            onUnsnooze: { store.unsnooze(ticket.key) },
+            onTap: {
+                if store.state(for: ticket) == .needsInput {
+                    questionTicket = ticket
+                } else if store.state(for: ticket) == .needsReview {
+                    summaryTicket = ticket
+                } else if store.state(for: ticket) == .failed {
+                    errorPopupTicket = ticket
+                } else if store.state(for: ticket) == .inconclusive,
+                          store.path(.testReport, ticket.key) != nil {
+                    store.openTestReport(ticket)
+                } else {
+                    store.rowTapped(ticket)
+                }
+            },
+            onPauseToggle: {
+                if store.pausedAgents.contains(ticket.key) {
+                    store.resumeAgent(ticket)
+                } else {
+                    store.pauseAgent(ticket)
+                }
+            },
+            onRetry: { store.retryFailingPhase(ticket) },
+            onOpenLog: { store.openLog(ticket) },
+            onOpenAnalysis: { store.openAnalysis(ticket) },
+            onCopyForJira: { store.copyAnalysisForJira(ticket) },
+            onOpenSummary: { store.openSummary(ticket) },
+            onRefetch: { store.refetchContext(ticket) },
+            onOpenInOpenCode: { store.openInOpenCode(ticket) },
+            onOpenInT3: { store.openInT3(ticket) },
+            hasWorktree: !store.worktreeOptions(ticket).isEmpty,
+            onContinueSession: { store.continueSession(ticket) },
+            onViewTranscript: { store.viewTranscript(ticket) },
+            hasSession: store.sessionExists(ticket.key),
+            onOpenWorktree: { store.openWorktree(ticket) },
+            onRevealWorktree: { store.revealWorktreesInFinder(ticket) },
+            onDeleteWorktrees: { store.deleteWorktrees(ticket) },
+            onDeleteRow: { store.deleteRow(ticket) },
+            questionHeader: store.pendingQuestion(ticket.key)?.header,
+            onAnswer: { questionTicket = ticket },
+            isAnalysis: store.isAnalysisTicket(ticket.key),
+            hasAnalysis: store.path(.analysis, ticket.key) != nil,
+            hasSummary: store.path(.summary, ticket.key) != nil,
+            hasTestReport: store.path(.testReport, ticket.key) != nil,
+            onOpenTestReport: { store.openTestReport(ticket) },
+            failurePhase: store.errorPhase(for: ticket.key)?.rawValue,
+            quietStatus: usualStatus != nil && ticket.status == usualStatus
+        )
+    }
+}
+
+struct SearchResultRow: View {
+    let ticket: Ticket
+    let added: Bool
+    let onAdd: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(ticket.key)
+                    .font(.caption.bold())
+                Text(ticket.summary)
+                    .font(.caption)
+                    .lineLimit(2)
+                Text(ticket.status)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button(action: onAdd) {
+                Image(systemName: added ? "checkmark.circle.fill" : "plus.circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(added ? Color.green : Color.accentColor)
+            }
+            .buttonStyle(.plain)
+            .disabled(added)
+            .help(added ? "Already in local tickets" : "Add to local tickets")
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.06)))
+    }
+}
+
+struct TicketRow: View {
+    let ticket: Ticket
+    let state: TicketState
+    let isNew: Bool
+    let settled: Bool
+    let settledAge: String?
+    let snoozed: Bool
+    let logTail: String?
+    let progress: CGFloat
+    let paused: Bool
+    let media: MediaInfo
+    let onAnalyze: () -> Void
+    let onImplement: () -> Void
+    let onTest: () -> Void
+    let onPrompt: () -> Void
+    let onJira: () -> Void
+    let onToggleSettled: () -> Void
+    let onSnooze: (Double) -> Void
+    let onUnsnooze: () -> Void
+    let onTap: () -> Void
+    let onPauseToggle: () -> Void
+    let onRetry: () -> Void
+    let onOpenLog: () -> Void
+    let onOpenAnalysis: () -> Void
+    let onCopyForJira: () -> Void
+    let onOpenSummary: () -> Void
+    let onRefetch: () -> Void
+    let onOpenInOpenCode: () -> Void
+    let onOpenInT3: () -> Void
+    let hasWorktree: Bool
+    let onContinueSession: () -> Void
+    let onViewTranscript: () -> Void
+    let hasSession: Bool
+    let onOpenWorktree: () -> Void
+    let onRevealWorktree: () -> Void
+    let onDeleteWorktrees: () -> Void
+    let onDeleteRow: () -> Void
+    let questionHeader: String?
+    let onAnswer: () -> Void
+    let isAnalysis: Bool
+    let hasAnalysis: Bool
+    let hasSummary: Bool
+    let hasTestReport: Bool
+    let onOpenTestReport: () -> Void
+    /// Phase that failed (`analysis`, `implementation`, `testing`); the raw
+    /// error stays in the popup, the row only says what failed.
+    let failurePhase: String?
+    /// The ticket's Jira status is the one most of its section shares; the
+    /// pill would only repeat it, so it collapses.
+    var quietStatus: Bool = false
+    // HANDZOFF_SNAPSHOT_HOVER=1 renders every row hovered, so the autotest
+    // snapshot can show the hover state
+    @UState private var hovering = ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT_HOVER"] == "1"
+    @UState private var shimmer = false
+    @UState private var pendingDelete: Bool?   // nil = none, true = worktrees, false = row
+
+    private var working: Bool {
+        state == .implementing || state == .analyzing || state == .testing
+    }
+    private var failed: Bool { state == .failed }
+    private var pausedState: Bool { state == .paused }
+    private var needsInput: Bool { state == .needsInput }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            // Tone and pipeline position in one element: hue says who must act
+            // next, the three segments (bottom to top: analyse, implement,
+            // test) say which phases are done. Full = done, half = running or
+            // stopped there, grey = not reached.
+            VStack(spacing: 2) {
+                ForEach([2, 1, 0], id: \.self) { phase in
+                    Capsule()
+                        .fill(segmentColor(phase))
+                        .frame(width: 3, height: 8)
+                }
+            }
+            .frame(width: 3, height: 28)
+            .opacity(settled ? 0.25 : 1)
+            .help("Analyse · implement · test — full = done, half = in progress")
+
+            // on hover the state icon becomes the row's next action: pause a
+            // running agent, resume a paused one, or start implementing a
+            // finished analysis — otherwise it stays the plain state symbol
+            Button(action: {
+                guard hovering else { return }
+                if state == .analyzed { onImplement() }
+                else if failed { onRetry() }
+                else if working || pausedState { onPauseToggle() }
+            }) {
+                Image(systemName: hoverIcon)
+                    .font(.callout)
+                    .foregroundStyle(state.color)
+                    .frame(width: 18, height: 18)
+                    .background(Circle().fill(state.color.opacity(hasHoverAction ? 0.16 : 0)))
+            }
+            .buttonStyle(.plain)
+            .opacity(settled ? 0.4 : 1)
+            .help(state.label)
+
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 0) {
+                    Text(ticket.key)
+                        .font(.caption2.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(keyColor)
+                    // Analysis workitems are document deliverables, not code.
+                    // Badge stays in the tree (collapsed via width/opacity) —
+                    // structural insertion here crashed AttributeGraph.
+                    Text("Analysis")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Color.secondary.opacity(0.14)))
+                        .padding(.leading, 5)
+                        .fixedSize()
+                        .frame(width: isAnalysis ? nil : 0, alignment: .leading)
+                        .clipped()
+                        .opacity(isAnalysis ? 1 : 0)
+                    // media icons always in the tree — hidden via opacity.
+                    // Conditional insertion here crashed AttributeGraph.
+                    Image(systemName: "photo")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, 5)
+                        .frame(width: media.hasPhotos ? nil : 0)
+                        .clipped()
+                        .opacity(media.hasPhotos ? 1 : 0)
+                    Image(systemName: "film")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, 5)
+                        .frame(width: media.hasVideos ? nil : 0)
+                        .clipped()
+                        .opacity(media.hasVideos ? 1 : 0)
+                    Image(systemName: "zzz")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 5)
+                        .frame(width: snoozed ? nil : 0)
+                        .clipped()
+                        .opacity(snoozed ? 1 : 0)
+                    // NEW badge is always in the tree — hidden via opacity.
+                    // Conditional insertion here crashed AttributeGraph.
+                    // Neutral, not blue: blue is the running tone, and this
+                    // badge is a flag on a queued row, not a status.
+                    Text("New")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule().fill(Color.secondary.opacity(0.22)))
+                        .padding(.leading, 5)
+                        .opacity(isNew && !settled && !working && !failed && state != .analyzed ? 1 : 0)
+                    // Archive: when it was settled sits on the key line, so a
+                    // settled row needs no detail line of its own
+                    Spacer(minLength: 8)
+                    Text(settledAge ?? "")
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundStyle(Color.secondary.opacity(0.7))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .opacity(settledAge == nil || hovering ? 0 : 1)
+                }
+                Text(ticket.summary)
+                    .font(.body)
+                    .lineLimit(1)
+                    .foregroundStyle(summaryColor)
+                // log tail line: always present (fixed height), content/opacity
+                // change only — structural insertion here crashed AttributeGraph
+                Text(detailText)
+                    .font(.caption)
+                    .lineLimit(1)
+                    .truncationMode(working ? .head : .tail)
+                    .foregroundStyle(detailColor)
+                    // collapsed (not removed) when there is nothing to say, so
+                    // idle rows stay two lines tall
+                    .frame(height: hasDetail ? 15 : 0, alignment: .top)
+                    .clipped()
+                    .opacity(hasDetail ? 1 : 0)
+            }
+            Spacer()
+
+            // Only the next steps that fit the row's state; the full set is
+            // in the "…" and right-click menus. Hidden buttons stay in the
+            // tree, collapsed (removing them crashed AttributeGraph).
+            HStack(spacing: 2) {
+                Button(action: onAnalyze) { Image(systemName: "doc.text.magnifyingglass") }
+                    .buttonStyle(.plain)
+                    .rowActionHover(tint: .primary)
+                    .help("Analyze")
+                    .rowActionShown(showAnalyze)
+                Button(action: onImplement) { Image(systemName: "hammer") }
+                    .buttonStyle(.plain)
+                    .rowActionHover(tint: .primary)
+                    .help("Implement")
+                    .rowActionShown(showImplement)
+                Button(action: onTest) { Image(systemName: "testtube.2") }
+                    .buttonStyle(.plain)
+                    .rowActionHover(tint: .primary)
+                    .help("Run tests")
+                    .rowActionShown(showTest)
+                Button(action: onPrompt) { Image(systemName: "text.bubble") }
+                    .buttonStyle(.plain)
+                    .rowActionHover(tint: .primary)
+                    .help("Prompt the agent")
+                Button(action: onToggleSettled) {
+                    Image(systemName: settled ? "checkmark.rectangle.stack.fill" : "checkmark.rectangle.stack")
+                }
+                .buttonStyle(.plain)
+                .rowActionHover(tint: .primary)
+                .help(settled ? "Unsettle" : "Settle")
+                .rowActionShown(showSettle)
+                // A SwiftUI Menu here is a live native pop-up button: every row
+                // redraw (the pointer leaving the button changes hover state)
+                // re-syncs its items and closes any open submenu. A menu built
+                // per click stays put, like the right-click menu.
+                Button {
+                    RowMenuEntry.popUp(moreMenuEntries)
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .buttonStyle(.plain)
+                .rowActionHover(tint: .primary)
+                .help("More actions")
+            }
+            .buttonStyle(RowActionStyle())
+            .font(.system(size: RowActionStyle.iconSize))
+            .foregroundStyle(.primary)
+            .fixedSize()
+            // in the row's flow, collapsed to zero width until hover
+            .frame(width: hovering ? nil : 0, alignment: .trailing)
+            .clipped()
+            .opacity(hovering ? 1 : 0)
+
+            if !ticket.status.isEmpty {
+                Text(ticket.status)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .overlay(Capsule().stroke(Color.secondary.opacity(0.28), lineWidth: 1))
+                    .fixedSize()
+                    // steps aside on hover, so every row's actions end at
+                    // the same edge
+                    .frame(width: quietStatus || hovering ? 0 : nil, alignment: .trailing)
+                    .clipped()
+                    .opacity(quietStatus || hovering ? 0 : (settled ? 0.55 : 1))
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background {
+            ZStack(alignment: .leading) {
+                // work exists on disk or in flight: the row keeps its tone as a
+                // faint wash, so parked work does not read as inert
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(state.washColor.opacity(progress > 0 ? StateTone.rowWashOpacity : 0))
+                // an agent is running: a slow sweep crosses the wash, so
+                // stillness means "nothing is executing"
+                GeometryReader { geo in
+                    LinearGradient(colors: [.clear, state.color.opacity(0.10), .clear],
+                                   startPoint: .leading, endPoint: .trailing)
+                        .frame(width: geo.size.width * 0.45)
+                        .offset(x: shimmer ? geo.size.width : -geo.size.width * 0.45)
+                        .opacity(working ? 1 : 0)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .allowsHitTesting(false)
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.primary.opacity(hovering ? 0.07 : 0))
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture { onTap() }
+        .contextMenu {
+            RowMenuContent(entries: primaryMenuEntries + [.divider] + moreMenuEntries)
+        }
+        .confirmationDialog(
+            pendingDelete == true ? "Delete worktrees for \(ticket.key)?" : "Delete row \(ticket.key)?",
+            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                if pendingDelete == true { onDeleteWorktrees() } else { onDeleteRow() }
+                pendingDelete = nil
+            }
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
+        } message: {
+            Text(pendingDelete == true
+                ? "Removes the ticket's worktrees in all repos. Branches are kept."
+                : "Removes worktrees and hides the ticket from the list permanently.")
+        }
+        .onAppear { updateShimmer() }
+        .onChange(of: state) { _ in updateShimmer() }
+    }
+
+    /// Runs the background sweep only while an agent is executing, so a still
+    /// row always means "nothing is happening in the background".
+    private func updateShimmer() {
+        guard working else {
+            withAnimation(.none) { shimmer = false }
+            return
+        }
+        withAnimation(.linear(duration: 2.2).repeatForever(autoreverses: false)) {
+            shimmer = true
+        }
+    }
+
+    /// Run actions, plus whatever the row's state asks for right now.
+    private var primaryMenuEntries: [RowMenuEntry] {
+        var entries: [RowMenuEntry] = []
+        if needsInput { entries.append(.action("Answer question…", symbol: "questionmark.bubble", onAnswer)) }
+        if failed { entries.append(.action("Retry", symbol: "arrow.clockwise", onRetry)) }
+        if working || pausedState {
+            entries.append(.action(pausedState ? "Resume" : "Pause",
+                                   symbol: pausedState ? "play.fill" : "pause.fill", onPauseToggle))
+        }
+        entries.append(.action("Analyze", symbol: "doc.text.magnifyingglass", onAnalyze))
+        // Analysis workitems only ever run analysis
+        if !isAnalysis {
+            entries.append(.action("Implement", symbol: "hammer", onImplement))
+            entries.append(.action("Run tests", symbol: "testtube.2", onTest))
+        }
+        entries.append(.action("Prompt…", symbol: "text.bubble", onPrompt))
+        return entries
+    }
+
+    /// Everything else, grouped so the menu stays short: shared by the
+    /// right-click menu and the row's "…" button.
+    private var moreMenuEntries: [RowMenuEntry] {
+        var entries: [RowMenuEntry] = [
+            .submenu("Open", [
+                .action("Analysis", enabled: hasAnalysis, onOpenAnalysis),
+                .action("Implementation summary", enabled: hasSummary, onOpenSummary),
+                .action("Test report", enabled: hasTestReport, onOpenTestReport),
+                .action("Agent log", onOpenLog),
+                .divider,
+                .action("Worktree in VS Code", enabled: hasWorktree, onOpenWorktree),
+                .action("Worktree in Finder", enabled: hasWorktree, onRevealWorktree),
+                .action("Worktree in OpenCode", enabled: hasWorktree, onOpenInOpenCode),
+                .action("Worktree in T3 Code", enabled: hasWorktree, onOpenInT3),
+            ]),
+            .submenu("Session", enabled: hasSession, [
+                .action("Continue session", onContinueSession),
+                .action("View transcript", onViewTranscript),
+            ]),
+            .action("Open in Jira", symbol: "arrow.up.right.square", onJira),
+            .action("Copy analysis for Jira", symbol: "doc.on.doc", enabled: hasAnalysis, onCopyForJira),
+            .divider,
+            .action(settled ? "Unsettle" : "Settle",
+                    symbol: settled ? "checkmark.rectangle.stack.fill" : "checkmark.rectangle.stack", onToggleSettled),
+        ]
+        if !settled {
+            if snoozed {
+                entries.append(.action("Unsnooze", symbol: "bell", onUnsnooze))
+            } else {
+                entries.append(.submenu("Snooze", [
+                    .action("1 hour") { onSnooze(1) },
+                    .action("Until tomorrow") { onSnooze(24) },
+                    .action("One week") { onSnooze(168) },
+                ]))
+            }
+        }
+        let confirmDelete = $pendingDelete
+        entries += [
+            .divider,
+            .submenu("Maintenance", [
+                .action("Re-fetch ticket context", onRefetch),
+                .divider,
+                .action("Delete worktrees…", destructive: true) { confirmDelete.wrappedValue = true },
+                .action("Delete row…", destructive: true) { confirmDelete.wrappedValue = false },
+            ]),
+        ]
+        return entries
+    }
+
+    private func segmentColor(_ phase: Int) -> Color {
+        let segments = PhaseSegments(progress: progress)
+        if phase < segments.done { return state.color }
+        if phase == segments.active { return state.color.opacity(0.5) }
+        return Color.secondary.opacity(0.2)
+    }
+
+    // Untouched work: start it. Analysis workitems only ever analyse.
+    private var showAnalyze: Bool {
+        !settled && (state == .new || state == .idle || state == .inconclusive)
+    }
+    private var showImplement: Bool {
+        !settled && !isAnalysis
+            && (state == .new || state == .idle || state == .analyzed || state == .inconclusive)
+    }
+    private var showTest: Bool {
+        !settled && !isAnalysis && (state == .needsReview || state == .tested)
+    }
+    /// Settling is for finished or abandoned work; running and untouched rows
+    /// keep it in the menus only.
+    private var showSettle: Bool {
+        settled || !(working || state == .new || state == .idle)
+    }
+
+    private var failureText: String {
+        "\((failurePhase ?? "run").capitalized) failed — click for details"
+    }
+
+    /// Every state line reads "<State> — <what a click does>".
+    private var detailText: String {
+        if failed { return failureText }
+        if working { return logTail ?? " " }
+        switch state {
+        case .needsInput:
+            return "\(questionHeader ?? "Question waiting") — click to answer"
+        case .inconclusive:
+            return hasTestReport ? "Tests inconclusive — click for the test report"
+                : "Tests inconclusive — click to open the worktree"
+        case .paused: return "Paused — click ▶ to resume"
+        case .analyzed: return "Analysis ready — click ▶ to implement"
+        case .needsReview: return "Ready for review — click to open the summary"
+        default: return " "
+        }
+    }
+
+    private var hasDetail: Bool {
+        if working { return !(logTail ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
+        return failed || pausedState || needsInput || state == .analyzed
+            || state == .needsReview || state == .inconclusive
+    }
+
+    /// Failures speak in their tone; on a tinted row plain secondary grey
+    /// sinks into the wash, so the line is drawn a step brighter there.
+    private var detailColor: Color {
+        if failed { return state.color }
+        if settled { return Color.secondary.opacity(0.6) }
+        return progress > 0 ? Color.primary.opacity(0.72) : .secondary
+    }
+
+    /// Neutral at rest; under the pointer the key takes the state icon's
+    /// colour, tying the row's identifier to its state.
+    private var keyColor: Color {
+        if hovering { return state.color }
+        return settled ? Color.secondary.opacity(0.55) : .secondary
+    }
+
+    /// The state icon doubles as the row's next action on hover.
+    private var hasHoverAction: Bool {
+        hovering && (working || pausedState || failed || state == .analyzed)
+    }
+
+    private var hoverIcon: String {
+        guard hovering else { return state.symbol }
+        if pausedState || state == .analyzed { return "play.fill" }
+        if working { return "pause.fill" }
+        if failed { return "arrow.clockwise" }
+        return state.symbol
+    }
+
+    private var summaryColor: Color {
+        if settled { return Color.primary.opacity(0.7) }
+        return .primary
+    }
+}
+
+struct ErrorPopupView: View {
+    let ticket: Ticket
+    @UEnvironmentObject var store: Store
+    @UEnvironment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            HStack {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.title)
+                    .foregroundStyle(.red)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(store.errorPhase(for: ticket.key)
+                         .map { "\(phaseDescription(for: $0).capitalized) failed" } ?? "Agent run failed")
+                        .font(.headline)
+                    Text("\(ticket.key) · \(ticket.summary)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+            }
+            Divider()
+            if let errorMessage = store.errorMessage(for: ticket.key) {
+                ScrollView {
+                    Text(errorMessage)
+                        .font(.system(size: 12, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .padding(12)
+                        .background(Color.red.opacity(0.1))
+                        .cornerRadius(8)
+                }
+            } else {
+                Text("No error details available")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Divider()
+            HStack {
+                Spacer()
+                Button("Retry") {
+                    store.retryFailingPhase(ticket)
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                Button("Open Log") {
+                    store.openLog(ticket)
+                }
+                .buttonStyle(.bordered)
+                Button("Open Worktree") {
+                    store.openWorktree(ticket)
+                }
+                .buttonStyle(.bordered)
+                Button("Dismiss") {
+                    dismiss()
+                }
+                .buttonStyle(.bordered)
+            }
+        }
+        .padding(16)
+        .frame(width: 400)
+    }
+
+    private func phaseDescription(for phase: ErrorPhase) -> String {
+        switch phase {
+        case .analysis: return "analysis"
+        case .implementation: return "implementation"
+        case .testing: return "testing"
+        }
+    }
+}
+
+/// Hover actions in a row: a fixed 22 pt hit target with a soft highlight
+/// under the pointer, so each icon reads as a button rather than a glyph.
+extension View {
+    /// Collapses a row action to zero width instead of removing it, so the
+    /// row's view tree never changes shape.
+    func rowActionShown(_ shown: Bool) -> some View {
+        self.fixedSize()
+            .frame(width: shown ? nil : 0)
+            .clipped()
+            .opacity(shown ? 1 : 0)
+            .disabled(!shown)
+    }
+}
+
+struct RowActionStyle: ButtonStyle {
+    /// Hover action glyphs sit at the title's size, matching the state icon.
+    static let iconSize: CGFloat = 14
+    static let boxSize: CGFloat = 24
+    func makeBody(configuration: Configuration) -> some View {
+        RowActionLabel(configuration: configuration)
+    }
+
+    private struct RowActionLabel: View {
+        let configuration: ButtonStyle.Configuration
+        @UEnvironment(\.isEnabled) private var isEnabled
+        @UState private var over = false
+
+        var body: some View {
+            configuration.label
+                .frame(width: RowActionStyle.boxSize, height: RowActionStyle.boxSize)
+                .background(RoundedRectangle(cornerRadius: 5)
+                    .fill(Color.primary.opacity(configuration.isPressed ? 0.16 : (over ? 0.09 : 0))))
+                .contentShape(Rectangle())
+                .opacity(isEnabled ? 1 : 0.35)
+                .onHover { over = $0 }
+        }
+    }
+}
+
+/// One row-menu item as data, so the right-click menu (SwiftUI) and the "…"
+/// button (a native menu built per click) show the same items.
+indirect enum RowMenuEntry {
+    case item(title: String, symbol: String?, enabled: Bool, destructive: Bool, run: () -> Void)
+    case submenu(title: String, enabled: Bool, children: [RowMenuEntry])
+    case divider
+
+    static func action(_ title: String, symbol: String? = nil, enabled: Bool = true,
+                       destructive: Bool = false, _ run: @escaping () -> Void) -> RowMenuEntry {
+        .item(title: title, symbol: symbol, enabled: enabled, destructive: destructive, run: run)
+    }
+
+    static func submenu(_ title: String, enabled: Bool = true, _ children: [RowMenuEntry]) -> RowMenuEntry {
+        .submenu(title: title, enabled: enabled, children: children)
+    }
+
+    /// Shows the entries as a native menu at the pointer. The menu is built
+    /// once and never updated while open.
+    @MainActor
+    static func popUp(_ entries: [RowMenuEntry]) {
+        nsMenu(entries).popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+
+    @MainActor
+    private static func nsMenu(_ entries: [RowMenuEntry]) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for entry in entries {
+            switch entry {
+            case .divider:
+                menu.addItem(.separator())
+            case let .item(title, symbol, enabled, _, run):
+                let item = ClosureMenuItem(title: title, run: run)
+                item.isEnabled = enabled
+                if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+                menu.addItem(item)
+            case let .submenu(title, enabled, children):
+                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                item.submenu = nsMenu(children)
+                item.isEnabled = enabled
+                menu.addItem(item)
+            }
+        }
+        return menu
+    }
+}
+
+/// NSMenuItem that runs a closure; the item retains its own target.
+private final class ClosureMenuItem: NSMenuItem {
+    private let run: () -> Void
+
+    init(title: String, run: @escaping () -> Void) {
+        self.run = run
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError("not used") }
+
+    @objc private func fire() { run() }
+}
+
+/// SwiftUI rendering of row-menu entries, for `.contextMenu`.
+struct RowMenuContent: View {
+    let entries: [RowMenuEntry]
+
+    var body: some View {
+        ForEach(entries.indices, id: \.self) { index in
+            entryView(entries[index])
+        }
+    }
+
+    @ViewBuilder
+    private func entryView(_ entry: RowMenuEntry) -> some View {
+        switch entry {
+        case .divider:
+            Divider()
+        case let .item(title, symbol, enabled, destructive, run):
+            Button(role: destructive ? .destructive : nil, action: run) {
+                if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
+            }
+            .disabled(!enabled)
+        case let .submenu(title, enabled, children):
+            Menu(title) { RowMenuContent(entries: children) }
+                .disabled(!enabled)
+        }
+    }
+}

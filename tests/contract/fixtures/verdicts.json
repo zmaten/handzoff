@@ -1,0 +1,30 @@
+[
+  {
+    "report": "# Report\n\nVerdict: PASS\n",
+    "verdict": "pass"
+  },
+  {
+    "report": "Result: FAIL\nthe login test asserts the wrong title\n",
+    "verdict": "fail"
+  },
+  {
+    "report": "Verdict: FAIL\nPlaywright could not run in this sandbox\n",
+    "verdict": "inconclusive"
+  },
+  {
+    "report": "first PASS then\nfinal: INCONCLUSIVE\n",
+    "verdict": "inconclusive"
+  },
+  {
+    "report": "passed everything, probably\n",
+    "verdict": ""
+  },
+  {
+    "report": "pass: 3, fail: 0\nVerdict: pass\n",
+    "verdict": "pass"
+  },
+  {
+    "report": "Verdict: FAIL\nthe setup failed on CI\n",
+    "verdict": "inconclusive"
+  }
+]

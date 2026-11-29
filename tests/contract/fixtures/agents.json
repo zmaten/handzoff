@@ -1,0 +1,97 @@
+{
+  "ABC-ANALYZED": {
+    "errorMessage": null,
+    "errorPhase": null,
+    "exit": 0,
+    "files": 0,
+    "mode": "analyze",
+    "paused": false,
+    "pid": 202,
+    "testResult": null,
+    "waiting": false
+  },
+  "ABC-ANSWERED": {
+    "errorMessage": null,
+    "errorPhase": null,
+    "exit": null,
+    "files": 0,
+    "mode": "implement",
+    "pid": 110,
+    "waiting": false
+  },
+  "ABC-FAILED": {
+    "errorMessage": "build failed: \"MyType\" not found in C:\\src",
+    "errorPhase": "implementation",
+    "exit": 1,
+    "files": 0,
+    "mode": "implement",
+    "pid": 105,
+    "testResult": null
+  },
+  "ABC-INCONCLUSIVE": {
+    "errorMessage": null,
+    "errorPhase": null,
+    "exit": 0,
+    "files": 1,
+    "mode": "test",
+    "paused": false,
+    "pid": 104,
+    "testResult": "inconclusive",
+    "waiting": false
+  },
+  "ABC-PASS": {
+    "errorMessage": null,
+    "errorPhase": null,
+    "exit": 0,
+    "files": 2,
+    "mode": "test",
+    "paused": false,
+    "pid": 103,
+    "testResult": "pass",
+    "waiting": false
+  },
+  "ABC-PAUSED": {
+    "errorMessage": null,
+    "errorPhase": null,
+    "exit": null,
+    "files": 0,
+    "mode": "implement",
+    "paused": true,
+    "pid": 107
+  },
+  "ABC-RESUMED": {
+    "errorMessage": null,
+    "errorPhase": null,
+    "exit": null,
+    "files": 0,
+    "mode": "implement",
+    "paused": false,
+    "pid": 208
+  },
+  "ABC-RUN": {
+    "errorMessage": null,
+    "errorPhase": null,
+    "exit": null,
+    "files": 0,
+    "mode": "implement",
+    "pid": 101
+  },
+  "ABC-TESTFAIL": {
+    "errorMessage": "tests failed (see ABC-TESTFAIL-test-report.md)",
+    "errorPhase": "testing",
+    "exit": 1,
+    "files": 2,
+    "mode": "test",
+    "pid": 106,
+    "testResult": "fail"
+  },
+  "ABC-WAITING": {
+    "errorMessage": null,
+    "errorPhase": null,
+    "exit": null,
+    "files": 0,
+    "mode": "prompt",
+    "pid": 109,
+    "waiting": true
+  }
+}
