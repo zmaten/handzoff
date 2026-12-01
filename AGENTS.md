@@ -25,7 +25,7 @@ A `swift build` alone leaves the old app running.
 | Data | Location (override) |
 |---|---|
 | Config | `~/.config/handzoff/config.env` (`HANDZOFF_CONFIG`) |
-| State: `agents.json` as `{KEY: {pid, exit, files}}`, `sessions.json`, `ui_*` | `~/.local/share/handzoff/state` (`HANDZOFF_HOME`, `HANDZOFF_STATE`) |
+| State: `agents.json` as `{KEY: {pid, exit, files}}`, `sessions.json`, `stack-ports`, `ui_*` | `~/.local/share/handzoff/state` (`HANDZOFF_HOME`, `HANDZOFF_STATE`) |
 | Isolated OpenCode session store | `~/.local/share/handzoff/opencode` |
 | Ticket context | `$WORKSPACE_ROOT/.jira-context` (`HANDZOFF_CONTEXT_DIR`, `state/ui_context`) |
 | jarkdown working dir (its `.env` with the Jira token, mode 600) | `~/.local/share/handzoff/jarkdown` |
@@ -157,6 +157,14 @@ DONE:
   a mode=test agent with TEST_PROMPT — runs unit tests unless the implementation
   summary already covered them, Playwright screenshots for frontend repos, curl
   for backend; writes `$KEY-test-report.md`; errorPhase=testing so retry re-runs tests.
+
+- ✅ Test stack: `TEST_STACK_UP`/`TEST_STACK_DOWN` (config.env) run outside the
+  sandbox around every test run (`stack_up`/`stack_down` in the engine, called
+  from `spawn_agent`). Per-ticket port from `TEST_STACK_PORT_FIRST..LAST`,
+  reserved in `state/stack-ports`; `STACK:` lines of the up output go into the
+  prompt. Kept while paused, torn down on finish, `rm-worktrees`, `archive` and
+  `handzoff stack-down KEY`. The engine stays generic; project glue (e.g. the
+  Flowio Deploykit stack) lives in the user's config dir.
 
 BACKLOG:
 - Brainstorm making the product universal — Windows support, work-management

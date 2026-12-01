@@ -93,6 +93,12 @@ worktree (`<repo>/.worktrees/<KEY>`, branch `feat/<KEY>` or `fix/<KEY>`), then
 commit and open the pull request yourself. A bare `git push` in a ticket
 worktree only ever publishes the ticket's own branch.
 
+For tests against running services, set `TEST_STACK_UP` and `TEST_STACK_DOWN`
+in `config.env`. Handzoff starts the stack before each test run, on a port of
+its own per ticket, tells the agent where it is, and takes it down afterwards.
+The stack commands run outside the sandbox, so the agent never needs Docker or
+credentials itself. See the comments in `engine/config.env.example`.
+
 When an agent cannot decide something on its own it stops and asks; the row
 moves to the Inbox, and your answer resumes the same session.
 

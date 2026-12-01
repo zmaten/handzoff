@@ -62,6 +62,7 @@ Sessions
 
 Worktrees
   rm-worktrees KEY      remove the ticket's worktrees (branches kept)
+  stack-down KEY        tear down the ticket's test stack (TEST_STACK_DOWN)
   archive KEY           commit open work, remove worktrees, rename the branch archive/KEY
   unarchive KEY         undo archive
   dedupe-all            hardlink duplicate attachments
@@ -837,21 +838,117 @@ base_ref() { # $1=repo
   print HEAD
 }
 
+# --- test stack ------------------------------------------------------------------
+# A test agent may need running services (a backend, a frontend) to exercise the
+# change. TEST_STACK_UP / TEST_STACK_DOWN (config.env) are shell commands the
+# engine runs OUTSIDE the sandbox around a test run; the engine knows nothing
+# about what they start. They get HANDZOFF_KEY, HANDZOFF_STACK_NAME (a
+# lower-case name unique to the ticket), HANDZOFF_STACK_PORT (a free port,
+# stable for the ticket until the stack is torn down) and HANDZOFF_WORKTREES
+# (the ticket's worktrees, one per line). Every line the up command prints that
+# starts with "STACK:" is passed on to the agent's prompt. The stack is torn
+# down when the run ends, except when the agent was only paused.
+STACK_PORTS="$STATE_DIR/stack-ports"   # "KEY PORT" lines, one per running stack
+
+stack_port() { # $1=key -> prints the ticket's port, reserving a free one if needed
+  local key=$1 p port=""
+  while ! mkdir "$STATE_DIR/stack-ports.lock" 2>/dev/null; do sleep 0.2; done
+  touch "$STACK_PORTS"
+  port=$(awk -v k="$key" '$1 == k { print $2; exit }' "$STACK_PORTS")
+  if [[ -z "$port" ]]; then
+    for p in {${TEST_STACK_PORT_FIRST:-5100}..${TEST_STACK_PORT_LAST:-5199}}; do
+      grep -q " $p\$" "$STACK_PORTS" && continue
+      nc -z 127.0.0.1 "$p" >/dev/null 2>&1 && continue
+      port=$p
+      print -r -- "$key $port" >>"$STACK_PORTS"
+      break
+    done
+  fi
+  rmdir "$STATE_DIR/stack-ports.lock"
+  [[ -n "$port" ]] && print -r -- "$port"
+}
+
+stack_release_port() { # $1=key
+  while ! mkdir "$STATE_DIR/stack-ports.lock" 2>/dev/null; do sleep 0.2; done
+  if [[ -f "$STACK_PORTS" ]]; then
+    awk -v k="$1" '$1 != k' "$STACK_PORTS" >"$STACK_PORTS.tmp" && mv "$STACK_PORTS.tmp" "$STACK_PORTS"
+  fi
+  rmdir "$STATE_DIR/stack-ports.lock"
+}
+
+stack_run() { # $1=key $2=port $3=command -> runs the command with the stack environment
+  local key=$1 port=$2 cmd=$3
+  HANDZOFF_KEY=$key HANDZOFF_STACK_PORT=$port \
+    HANDZOFF_STACK_NAME="handzoff-${(L)key}" \
+    HANDZOFF_WORKTREES="$(ticket_worktrees "$key")" \
+    zsh -c "$cmd"
+}
+
+# Starts the ticket's test stack; prints the note for the agent's prompt.
+# Output goes to $wt/.stack.log. A failed start still lets the agent run: the
+# note tells it the stack is unavailable, so its report says why it could not
+# verify instead of the run failing silently.
+stack_up() { # $1=key $2=worktree
+  local key=$1 wt=$2 port out code
+  port=$(stack_port "$key") || true
+  if [[ -z "$port" ]]; then
+    print -r -- "Test stack: NOT available (no free port for it). Report checks that need it as not run."
+    return 0
+  fi
+  print -r -- "--- stack up $(date '+%F %T') port $port" >>"$wt/.stack.log"
+  out=$(stack_run "$key" "$port" "$TEST_STACK_UP" 2>>"$wt/.stack.log")
+  code=$?
+  print -r -- "$out" >>"$wt/.stack.log"
+  if (( code != 0 )); then
+    print -r -- "Test stack: FAILED to start (exit $code; log: $wt/.stack.log). Report checks that need it as not run, with that cause."
+    return 0
+  fi
+  print -r -- "A test stack for this ticket is running; it was started for you, so do not start, stop or rebuild it yourself:"
+  print -r -- "$out" | sed -n 's/^STACK:[[:space:]]*/- /p'
+}
+
+stack_down() { # $1=key [$2=worktree for the log]
+  local key=$1 log=${2:+$2/.stack.log} port
+  [[ -n "${TEST_STACK_DOWN:-}" && -f "$STACK_PORTS" ]] || return 0
+  port=$(awk -v k="$key" '$1 == k { print $2; exit }' "$STACK_PORTS")
+  [[ -n "$port" ]] || return 0
+  print -r -- "--- stack down $(date '+%F %T')" >>"${log:-/dev/null}"
+  stack_run "$key" "$port" "$TEST_STACK_DOWN" >>"${log:-/dev/null}" 2>&1 || true
+  stack_release_port "$key"
+}
+
 # Run opencode headlessly in a worktree, inside the sandbox, and record its pid
 # and outcome. The wrapper subshell is the only writer of the agent's pid, so
-# the app never sees the wrapper's own pid.
+# the app never sees the wrapper's own pid. A test run brings its test stack up
+# first and takes it down afterwards (see stack_up).
 # $1=key $2=worktree $3=mode $4=session db $5=launch|resume|unpause, rest: `opencode run` args
 spawn_agent() {
   local key=$1 wt=$2 mode=$3 db=$4 how=$5; shift 5
   (
     set +e
     cd "$wt" 2>>"$wt/.agent.log" || exit 1
+    local -a run_args
+    run_args=("$@")
+    local with_stack=false
+    if [[ "$mode" == "test" && -n "${TEST_STACK_UP:-}" ]]; then
+      with_stack=true
+      # starting a stack can take minutes: show the run as started meanwhile
+      # (with this wrapper's pid; the agent's own pid replaces it below)
+      zmodload zsh/system
+      case "$how" in
+        unpause) agent_resumed "$key" "$sysparams[pid]" ;;
+        resume)  agent_launched "$key" "$sysparams[pid]" "$mode" resume ;;
+        *)       agent_launched "$key" "$sysparams[pid]" "$mode" ;;
+      esac
+      # the last argument is the prompt (or the resume message)
+      run_args[-1]+=$'\n\n'"$(stack_up "$key" "$wt")"
+    fi
     # unset desktop-app server auth (it breaks headless runs) and isolate only
     # the session DB; provider credentials stay in the normal OpenCode dirs
     sandbox-exec -f "$wt/.sandbox.sb" \
       env -u OPENCODE_SERVER_PASSWORD -u OPENCODE_SERVER_USERNAME \
       OPENCODE_DB="$db" \
-      opencode run "$@" >>"$wt/.agent.log" 2>&1 &
+      opencode run "${run_args[@]}" >>"$wt/.agent.log" 2>&1 &
     local child=$!
     case "$how" in
       resume)  agent_launched "$key" "$child" "$mode" resume ;;
@@ -860,6 +957,10 @@ spawn_agent() {
     esac
     wait $child
     record_agent_finish "$key" "$wt" "$mode" $?
+    # a paused agent comes back to the same stack; anything else is finished with it
+    if [[ "$with_stack" == "true" && "$(agent_field "$key" paused)" != "true" ]]; then
+      stack_down "$key" "$wt"
+    fi
   ) &
 }
 
@@ -1249,8 +1350,15 @@ Continue working on ticket $key from where you left off. Do not ask again unless
     render_html "$analysis_md" || die "could not render $analysis_md as HTML"
     print -r -- "${analysis_md:r}.html"
     ;;
+  stack-down)
+    require_key stack-down "${2:-}"
+    if dry; then info "would tear down the test stack of $2"; exit 0; fi
+    stack_down "$2" "$(ticket_worktree "$2" 2>/dev/null)"
+    info "test stack of $2 is down"
+    ;;
   rm-worktrees)
     require_key rm-worktrees "${2:-}"
+    dry || stack_down "$2"
     for repo in $(repos_for "$2"); do
       wt="$repo/.worktrees/$2"
       [[ -d "$wt" ]] || continue
@@ -1263,6 +1371,7 @@ Continue working on ticket $key from where you left off. Do not ask again unless
     ;;
   archive)
     require_key archive "${2:-}"
+    dry || stack_down "$2"
     for repo in $(repos_for "$2"); do
       wt="$repo/.worktrees/$2"
       [[ -d "$wt" ]] || continue

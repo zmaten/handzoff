@@ -46,7 +46,8 @@ print -r -- "$PWD" >>$HOME/opencode-cwds.log
 case $prompt in
   ANALYZE*)   print analysis >$key-analysis.md; print -r -- "$HOME/src/RepoB" >$key-repos.txt ;;
   IMPLEMENT*) print summary >$key-summary.md ;;
-  TEST*)      print -l "# report" "" "Verdict: PASS" >$key-test-report.md ;;
+  TEST*)      print -r -- "$prompt" >$HOME/test-prompt.txt
+              print -l "# report" "" "Verdict: PASS" >$key-test-report.md ;;
 esac
 EOF
 # jarkdown stub: `KEY -o DIR`; records where it ran and whether it had a .env
@@ -123,6 +124,31 @@ print "== test"
 code=$(run_phase test TST-1)
 check "test exits 0" '[[ $code == 0 ]]'
 check "PASS verdict recorded" '[[ $(jq -r ".[\"TST-1\"].testResult" $STATE/agents.json) == pass ]]'
+
+print "== test stack"
+cat >>$HOME/.config/handzoff/config.env <<'CFG'
+TEST_STACK_UP='print -r -- "up $HANDZOFF_KEY $HANDZOFF_STACK_NAME $HANDZOFF_STACK_PORT" >>$HOME/stack.log
+  print -r -- "$HANDZOFF_WORKTREES" >$HOME/stack-worktrees.log
+  print "STACK: API at http://localhost:$HANDZOFF_STACK_PORT"; print "build noise"'
+TEST_STACK_DOWN='print -r -- "down $HANDZOFF_KEY $HANDZOFF_STACK_PORT" >>$HOME/stack.log'
+TEST_STACK_PORT_FIRST=5190
+CFG
+code=$(run_phase test TST-1)
+check "test with a stack exits 0" '[[ $code == 0 ]]'
+port=$(awk '/^up/ {print $4}' $HOME/stack.log)
+check "stack started with key, name and a port from the range" \
+  '[[ $(head -1 $HOME/stack.log) == "up TST-1 handzoff-tst-1 "<5190-5199> ]]'
+check "stack is told the ticket's worktrees" 'grep -qx "$WT" $HOME/stack-worktrees.log'
+check "STACK: lines reach the prompt, other output does not" \
+  '[[ "$(<$HOME/test-prompt.txt)" == *"- API at http://localhost:$port"* && "$(<$HOME/test-prompt.txt)" != *"build noise"* ]]'
+for i in {1..50}; do grep -q '^down' $HOME/stack.log && break; sleep 0.1; done
+check "stack taken down on the same port after the run" '[[ $(tail -1 $HOME/stack.log) == "down TST-1 $port" ]]'
+check "port released" '[[ ! -s $STATE/stack-ports ]]'
+print "TEST_STACK_UP='exit 3'" >>$HOME/.config/handzoff/config.env
+code=$(run_phase test TST-1)
+check "a stack that fails to start does not stop the run" '[[ $code == 0 ]]'
+check "the agent is told the stack failed" '[[ "$(<$HOME/test-prompt.txt)" == *"FAILED to start (exit 3"* ]]'
+sed -i '' '/^TEST_STACK_/d;/^  print/d' $HOME/.config/handzoff/config.env
 
 print "== missing artifact"
 print '#!/bin/zsh\nexit 0' >$BIN/opencode
