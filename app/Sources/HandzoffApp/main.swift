@@ -101,7 +101,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // the autotest injects synthetic tickets; they must never reach the
         // real Raycast snapshot
         let autotest = ProcessInfo.processInfo.environment["HANDZOFF_AUTOTEST"] == "1"
-        let demo = ProcessInfo.processInfo.environment["HANDZOFF_DEMO"] == "1"
+        // HANDZOFF_DEMO=1 (or =board) shows a failed run; =calm has none
+        let demoMode = ProcessInfo.processInfo.environment["HANDZOFF_DEMO"]
+        let demo = demoMode != nil
         if !autotest && !demo {
             snapshotCancellable = store.objectWillChange
                 .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
@@ -123,22 +125,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notifier.activate()
 
         if autotest { startAutotest() }
-        if demo { startDemo() }
+        if demo { startDemo(failedRun: demoMode != "calm") }
     }
 
     /// README screenshots: opens the panel on a made-up board, renders it to
     /// HANDZOFF_SNAPSHOT and exits. Driven by app/screenshots.sh.
-    private func startDemo() {
-        store.demoInject()
+    private func startDemo(failedRun: Bool) {
+        store.demoInject(failedRun: failedRun)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            self?.store.demoInject()
+            self?.store.demoInject(failedRun: failedRun)
             self?.togglePanel()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             // a refresh may have run meanwhile; put the demo board back
-            self?.store.demoInject()
+            self?.store.demoInject(failedRun: failedRun)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                 self?.writeSnapshot()
+                self?.writeStatusItemSnapshot()
                 exit(0)
             }
         }
@@ -166,6 +169,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 exit(0)
             }
         }
+    }
+
+    /// Demo only: the status item as it looks for the current board (full
+    /// glow, dark menu bar), 4x, transparent, to HANDZOFF_SNAPSHOT_MENUBAR.
+    private func writeStatusItemSnapshot() {
+        guard let path = ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT_MENUBAR"],
+              let s = menubarState else { return }
+        let scale: CGFloat = 4
+        var rep: NSBitmapImageRep?
+        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+            Self.imageCache = nil
+            let image = Self.menubarImage(count: s.count, working: s.working, failed: s.failed,
+                                          attention: s.attention, glow: false, pulse: 1)
+            let r = NSBitmapImageRep(bitmapDataPlanes: nil,
+                                     pixelsWide: Int(image.size.width * scale),
+                                     pixelsHigh: Int(image.size.height * scale),
+                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                     isPlanar: false, colorSpaceName: .deviceRGB,
+                                     bytesPerRow: 0, bitsPerPixel: 0)!
+            r.size = image.size
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: r)
+            image.draw(at: .zero, from: .zero, operation: .sourceOver, fraction: 1)
+            NSGraphicsContext.restoreGraphicsState()
+            Self.imageCache = nil
+            rep = r
+        }
+        try? rep?.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
     }
 
     /// Autotest only: render the panel content to a PNG so a run leaves a

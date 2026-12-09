@@ -16,12 +16,12 @@ a question the agent stopped on.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/board.png" alt="The Board tab: tickets grouped into Needs you, Verified, Running and Not started"></td>
     <td width="50%"><img src="docs/screenshots/inbox.png" alt="The Inbox tab: only the tickets waiting on you"></td>
+    <td width="50%"><img src="docs/screenshots/board.png" alt="The Board tab: tickets grouped into Needs you, Verified, Running and Not started"></td>
   </tr>
   <tr>
+    <td align="center"><b>Inbox</b> — only what needs you: a question, a change to review, a paused run</td>
     <td align="center"><b>Board</b> — every ticket in the sprint, grouped by what its agent is doing</td>
-    <td align="center"><b>Inbox</b> — only what needs you: a failed run, a question, a change to review</td>
   </tr>
 </table>
 
