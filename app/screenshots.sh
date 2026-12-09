@@ -2,7 +2,7 @@
 # README screenshots: renders the panel on a made-up board (HANDZOFF_DEMO=1,
 # fictional tickets only) and frames it under a menu bar strip, over a still of
 # the current desktop wallpaper (a gradient when it cannot be read).
-#   cd app && ./screenshots.sh      → ../docs/screenshots/{board,inbox}.png
+#   cd app && ./screenshots.sh      → ../docs/screenshots/{board,inbox,menubar}.png
 set -euo pipefail
 cd "${0:A:h}"
 swift build -q
@@ -20,3 +20,4 @@ for tab in board inbox; do
   HANDZOFF_SNAPSHOT="$tmp/$tab.png" .build/debug/handzoff-app >/dev/null
   swift Screenshots/frame.swift "$tmp/$tab.png" "$tmp/menubar.png" "$out/$tab.png" $wall
 done
+swift Screenshots/menubar.swift "$tmp/menubar.png" "$out/menubar.png" $wall

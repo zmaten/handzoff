@@ -25,6 +25,12 @@ a question the agent stopped on.
   </tr>
 </table>
 
+The menu bar icon shows how things stand without opening the panel:
+
+<p align="center">
+  <img src="docs/screenshots/menubar.png" alt="The menu bar hands in four states: white or black when quiet, blue while agents run, glowing purple when something needs you, red when a run failed">
+</p>
+
 It has three parts:
 
 | Part | What it is |
