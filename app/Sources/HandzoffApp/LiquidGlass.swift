@@ -29,6 +29,13 @@ enum LiquidGlass {
             glass.cornerRadius = cornerRadius
             glass.frame = NSRect(origin: .zero, size: size)
             glass.contentView = content
+            // cornerRadius alone only rounds the glass rim: the glass fill can
+            // still paint the full window rectangle, leaving square corners
+            // around the rounded edge. Clip the whole view to the same shape.
+            glass.wantsLayer = true
+            glass.layer?.cornerRadius = cornerRadius
+            glass.layer?.cornerCurve = .continuous
+            glass.layer?.masksToBounds = true
             // No layer shadow: a layer shadow only renders outside its
             // shadowPath, which is the window rect — so it is clipped away
             // entirely while the path matches, and renders INSIDE the window
