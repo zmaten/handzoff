@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="favicon.png" alt="Handzoff logo: two raised hands" width="128" height="128">
+</p>
+
 # Handzoff
 
 Hand your Jira tickets to coding agents, and keep an eye on them from the
