@@ -134,15 +134,15 @@ struct PanelView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .background(
-                Capsule().fill(searchFocused
-                               ? Color.secondary.opacity(0.14)
-                               : Color.clear)
+                RoundedRectangle(cornerRadius: 20)
+                    .fill(searchFocused ? Color.secondary.opacity(0.14) : Color.clear)
             )
             .overlay(
-                Capsule().stroke(searchFocused
-                                 ? Color.accentColor.opacity(0.55)
-                                 : Color.secondary.opacity(0.16),
-                                 lineWidth: 1)
+                RoundedRectangle(cornerRadius: 20)
+                    .stroke(searchFocused
+                            ? Color.accentColor.opacity(0.55)
+                            : Color.secondary.opacity(0.16),
+                            lineWidth: 1)
             )
             .padding(.horizontal, 8)
             .padding(.top, 8)
@@ -153,15 +153,18 @@ struct PanelView: View {
                 }
             }
             HStack(spacing: 2) {
-                modeButton(.inbox, title: "Inbox", count: store.inboxCount)
-                modeButton(.board, title: "Board", count: nil)
-                modeButton(.archive, title: "Archive", count: nil)
+                // while searching, every tab shows how many tickets match in
+                // it, so a hit in another tab is visible without switching
+                modeButton(.inbox, title: "Inbox",
+                           count: searching ? matchCount(.inbox) : store.inboxCount)
+                modeButton(.board, title: "Board", count: searching ? matchCount(.board) : nil)
+                modeButton(.archive, title: "Archive", count: searching ? matchCount(.archive) : nil)
             }
             .padding(2)
             .background(RoundedRectangle(cornerRadius: 7).fill(Color.secondary.opacity(0.12)))
             .padding(.horizontal, 8)
             .padding(.top, 4)
-            if !onlineMode && viewMode == .board
+            if !onlineMode && viewMode == .board && !searching
                 && store.sections.isEmpty
                 && store.manualSectionTickets.isEmpty
                 && store.snoozedTickets.isEmpty {
@@ -174,12 +177,12 @@ struct PanelView: View {
                         .font(.callout)
                 }
                 .padding(12)
-            } else if !onlineMode && viewMode == .inbox && store.inboxCount == 0 {
+            } else if !onlineMode && viewMode == .inbox && !searching && store.inboxCount == 0 {
                 Text(inboxEmptyText)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(12)
-            } else if !onlineMode && viewMode == .archive
+            } else if !onlineMode && viewMode == .archive && !searching
                         && store.settledArchiveTickets.isEmpty {
                 Text("Archive is empty.")
                     .font(.callout)
@@ -202,6 +205,7 @@ struct PanelView: View {
                             case .board: localTickets
                             case .archive: archiveView
                             }
+                            if searching { otherTabMatches }
                         }
                     }
                     .padding(6)
@@ -318,10 +322,17 @@ struct PanelView: View {
                 .keyboardShortcut("k", modifiers: .command)
                 .hidden()
         )
+        .background(
+            Button("") { searchFocused = true }
+                .keyboardShortcut("f", modifiers: .command)
+                .hidden()
+        )
     }
 
     private func modeButton(_ mode: PanelMode, title: String, count: Int?) -> some View {
         let selected = viewMode == mode
+        // a tab with no search hits fades so the ones with hits stand out
+        let dimmed = searching && count == 0 && !selected
         return Button {
             viewMode = mode
             searchFocused = false
@@ -342,6 +353,7 @@ struct PanelView: View {
             }
             .font(.caption)
             .foregroundStyle(selected ? Color.primary : Color.secondary)
+            .opacity(dimmed ? 0.5 : 1)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: 5)
@@ -356,16 +368,12 @@ struct PanelView: View {
             || ticket.key.localizedCaseInsensitiveContains(query)
     }
 
-    private func runOnlineSearch() {
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return }
-        onlineMode = true
-        Task { await store.searchJira(query: query) }
-    }
+    private var query: String { searchText.trimmingCharacters(in: .whitespaces) }
+    private var searching: Bool { !query.isEmpty }
 
-    @ViewBuilder
-    private var localTickets: some View {
-        let query = searchText.trimmingCharacters(in: .whitespaces)
+    /// Board tickets the query matches, grouped as the Board tab shows them.
+    private func boardMatches(_ query: String)
+        -> (results: [SectionResult], manual: [Ticket], snoozed: [Ticket]) {
         let results = store.sectionResults.compactMap { result -> SectionResult? in
             var copy = result
             copy.tickets = result.tickets.filter {
@@ -377,12 +385,75 @@ struct PanelView: View {
             guard !copy.tickets.isEmpty || copy.error != nil else { return nil }
             return copy
         }
-        let manual = store.manualSectionTickets.filter {
-            query.isEmpty || matches($0, query)
+        let manual = store.manualSectionTickets.filter { query.isEmpty || matches($0, query) }
+        let snoozed = store.snoozedTickets.filter { query.isEmpty || matches($0, query) }
+        return (results, manual, snoozed)
+    }
+
+    private func inboxMatches(_ query: String) -> [Ticket] {
+        store.inboxTickets.filter { query.isEmpty || matches($0, query) }
+    }
+
+    private func archiveMatches(_ query: String) -> [Ticket] {
+        store.settledArchiveTickets.filter {
+            !store.hiddenKeys.contains($0.key) && (query.isEmpty || matches($0, query))
         }
-        let snoozed = store.snoozedTickets.filter {
-            query.isEmpty || matches($0, query)
+    }
+
+    /// Distinct tickets matching the current query in a tab (a ticket can sit
+    /// in several Board sections; it counts once).
+    private func matchCount(_ mode: PanelMode) -> Int {
+        switch mode {
+        case .inbox: return Set(inboxMatches(query).map(\.key)).count
+        case .archive: return Set(archiveMatches(query).map(\.key)).count
+        case .board:
+            let board = boardMatches(query)
+            let keys = board.results.flatMap(\.tickets).map(\.key)
+                + board.manual.map(\.key) + board.snoozed.map(\.key)
+            return Set(keys).count
         }
+    }
+
+    /// Under a tab's search results: the other tabs that also have hits, each
+    /// a link that switches to it.
+    @ViewBuilder
+    private var otherTabMatches: some View {
+        let others: [(PanelMode, String, Int)] = [
+            (.inbox, "Inbox"), (.board, "Board"), (.archive, "Archive"),
+        ].compactMap { mode, title in
+            guard mode != viewMode else { return nil }
+            let count = matchCount(mode)
+            return count > 0 ? (mode, title, count) : nil
+        }
+        if !others.isEmpty {
+            HStack(spacing: 10) {
+                Text("Also matches in")
+                    .foregroundStyle(.secondary)
+                ForEach(others, id: \.0) { mode, title, count in
+                    Button("\(title) (\(count))") {
+                        viewMode = mode
+                        searchFocused = false
+                    }
+                    .buttonStyle(.link)
+                }
+                Spacer()
+            }
+            .font(.caption)
+            .padding(.horizontal, 6)
+            .padding(.top, 8)
+        }
+    }
+
+    private func runOnlineSearch() {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        onlineMode = true
+        Task { await store.searchJira(query: query) }
+    }
+
+    @ViewBuilder
+    private var localTickets: some View {
+        let (results, manual, snoozed) = boardMatches(query)
         if results.isEmpty && manual.isEmpty && snoozed.isEmpty {
             Text(query.isEmpty ? "No tickets" : "No matching tickets")
                 .font(.callout)
@@ -447,10 +518,7 @@ struct PanelView: View {
 
     @ViewBuilder
     private var inboxView: some View {
-        let query = searchText.trimmingCharacters(in: .whitespaces)
-        let tickets = store.inboxTickets.filter {
-            query.isEmpty || matches($0, query)
-        }
+        let tickets = inboxMatches(query)
         if tickets.isEmpty {
             Text(query.isEmpty ? inboxEmptyText : "No matching tickets")
                 .font(.callout)
@@ -460,18 +528,15 @@ struct PanelView: View {
         } else {
             let sorted = store.sortedByUrgency(tickets)
             let usual = Self.usualStatus(sorted)
-            sectionHeader("Needs you", tickets: sorted)
+            // the tab already names the list; the header keeps only the counts
+            sectionHeader("Needs you", tickets: sorted, showCount: false, showTitle: false)
             ForEach(sorted) { row($0, usualStatus: usual) }
         }
     }
 
     @ViewBuilder
     private var archiveView: some View {
-        let query = searchText.trimmingCharacters(in: .whitespaces)
-        let tickets = store.settledArchiveTickets.filter {
-            !store.hiddenKeys.contains($0.key)
-                && (query.isEmpty || matches($0, query))
-        }
+        let tickets = archiveMatches(query)
         if tickets.isEmpty {
             Text(query.isEmpty ? "Archive is empty." : "No matching settled tickets")
                 .font(.callout)
@@ -598,7 +663,6 @@ struct PanelView: View {
         if !grouped {
             ForEach(tickets) { row($0, usualStatus: usual) }
         } else {
-            let searching = !searchText.trimmingCharacters(in: .whitespaces).isEmpty
             ForEach(rowGroups(tickets)) { group in
                 let queued = group.tickets.filter { store.state(for: $0) == .idle }
                 let foldable = group.title == "Not started"
@@ -641,6 +705,10 @@ struct PanelView: View {
                     }
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    // a capsule so the fold reads as a control, not a caption
+                    .background(Capsule().fill(Color.secondary.opacity(0.16)))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -668,7 +736,8 @@ struct PanelView: View {
 
     private func sectionHeader(_ title: String, tickets: [Ticket],
                                chevron: String? = nil, cached: Bool = false,
-                               showCount: Bool = true, showStates: Bool = true) -> some View {
+                               showCount: Bool = true, showStates: Bool = true,
+                               showTitle: Bool = true) -> some View {
         let working = tickets.count {
             store.activeAgents.contains($0.key) || store.pendingActions[$0.key] != nil
         }
@@ -676,11 +745,15 @@ struct PanelView: View {
         let inconclusive = tickets.count { store.inconclusiveAgents.contains($0.key) }
         let waiting = tickets.count { store.waitingAgents.contains($0.key) && !store.settledKeys.contains($0.key) }
         let review = tickets.count { store.needsReviewKeys.contains($0.key) && !store.settledKeys.contains($0.key) }
+        let analysed = tickets.count { store.state(for: $0) == .analyzed }
+        let pausedCount = tickets.count { store.state(for: $0) == .paused }
         var parts: [(String, Color)] = []
         if failed > 0 { parts.append(("\(failed) failed", TicketState.failed.color)) }
         if inconclusive > 0 { parts.append(("\(inconclusive) inconclusive", TicketState.inconclusive.color)) }
         if waiting > 0 { parts.append(("\(waiting) input", TicketState.needsInput.color)) }
         if review > 0 { parts.append(("\(review) review", TicketState.needsReview.color)) }
+        if analysed > 0 { parts.append(("\(analysed) analysed", TicketState.analyzed.color)) }
+        if pausedCount > 0 { parts.append(("\(pausedCount) paused", TicketState.paused.color)) }
         if working > 0 { parts.append(("\(working) running", TicketState.implementing.color)) }
         if !showStates { parts = [] }
 
@@ -689,27 +762,30 @@ struct PanelView: View {
         // neighbouring status's hue
         // a coloured dot keys each count to its rows' tone; the words stay
         // secondary so the header does not out-shout the list
-        var counts = Text("")
-        for (index, part) in parts.enumerated() {
-            if index > 0 { counts = counts + Text("  ") }
-            counts = counts
-                // a 6 pt symbol centres on its own small font, below the
-                // 10 pt label's midline; lift it onto the label's centre
-                + Text(Image(systemName: "circle.fill")).font(.system(size: 6))
-                    .baselineOffset(Self.countDotLift).foregroundColor(part.1)
-                + Text(" " + part.0).foregroundColor(.secondary)
+        func countsText(_ parts: [(String, Color)], more: Int) -> Text {
+            var counts = Text("")
+            for (index, part) in parts.enumerated() {
+                if index > 0 { counts = counts + Text("  ") }
+                counts = counts
+                    // a 6 pt symbol centres on its own small font, below the
+                    // 10 pt label's midline; lift it onto the label's centre
+                    + Text(Image(systemName: "circle.fill")).font(.system(size: 6))
+                        .baselineOffset(Self.countDotLift).foregroundColor(part.1)
+                    + Text(" " + part.0).foregroundColor(.secondary)
+            }
+            if more > 0 { counts = counts + Text("  +\(more) more").foregroundColor(.secondary) }
+            return counts
         }
+        let counts = countsText(parts, more: 0)
+        let cappedCounts = countsText(Array(parts.prefix(3)), more: max(0, parts.count - 3))
 
         return HStack(spacing: 6) {
-            if let chevron {
-                Image(systemName: chevron)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
+            if showTitle {
             Text(title.uppercased())
                 .font(.caption2.weight(.semibold))
                 .tracking(0.4)
                 .foregroundStyle(.secondary)
+            }
             if cached {
                 Image(systemName: "clock.arrow.circlepath")
                     .font(.caption2)
@@ -724,12 +800,21 @@ struct PanelView: View {
             if !parts.isEmpty {
                 // one line, always: with every tone present the counts used
                 // to wrap under the section title
-                counts.font(.caption2)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(-1)
+                // to wrap; when they do not fit, show three and "+N more"
+                ViewThatFits(in: .horizontal) {
+                    counts.font(.caption2).lineLimit(1).fixedSize()
+                    cappedCounts.font(.caption2).lineLimit(1).fixedSize()
+                    cappedCounts.font(.caption2).lineLimit(1).truncationMode(.tail)
+                }
+                .layoutPriority(-1)
             }
             Spacer()
+            // trailing, so section titles line up with the Inbox's
+            if let chevron {
+                Image(systemName: chevron)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(.top, 12)
         .padding(.bottom, 4)
@@ -917,7 +1002,7 @@ struct TicketRow: View {
                 }
             }
             .frame(width: 3, height: 28)
-            .opacity(settled ? 0.25 : 1)
+            .opacity(settled ? 0 : 1)
             .help("Analyse · implement · test — full = done, half = in progress")
 
             // on hover the state icon becomes the row's next action: pause a
@@ -927,6 +1012,7 @@ struct TicketRow: View {
                 guard hovering else { return }
                 if state == .analyzed { onImplement() }
                 else if failed { onRetry() }
+                else if state == .inconclusive { onTest() }
                 else if working || pausedState { onPauseToggle() }
             }) {
                 Image(systemName: hoverIcon)
@@ -1000,7 +1086,7 @@ struct TicketRow: View {
                     Text(settledAge ?? "")
                         .font(.caption2)
                         .monospacedDigit()
-                        .foregroundStyle(Color.secondary.opacity(0.7))
+                        .foregroundStyle(Color.secondary)
                         .lineLimit(1)
                         .fixedSize()
                         .opacity(settledAge == nil || hovering ? 0 : 1)
@@ -1009,6 +1095,7 @@ struct TicketRow: View {
                     .font(.body)
                     .lineLimit(1)
                     .foregroundStyle(summaryColor)
+                    .help(ticket.summary)
                 // log tail line: always present (fixed height), content/opacity
                 // change only — structural insertion here crashed AttributeGraph
                 Text(detailText)
@@ -1018,11 +1105,11 @@ struct TicketRow: View {
                     .foregroundStyle(detailColor)
                     // collapsed (not removed) when there is nothing to say, so
                     // idle rows stay two lines tall
-                    .frame(height: hasDetail ? 15 : 0, alignment: .top)
+                    .frame(height: hasDetail ? 16 : 0, alignment: .top)
                     .clipped()
                     .opacity(hasDetail ? 1 : 0)
             }
-            Spacer()
+            Spacer(minLength: 0)
 
             // Only the next steps that fit the row's state; the full set is
             // in the "…" and right-click menus. Hidden buttons stay in the
@@ -1075,6 +1162,8 @@ struct TicketRow: View {
             .frame(width: hovering ? nil : 0, alignment: .trailing)
             .clipped()
             .opacity(hovering ? 1 : 0)
+            // a collapsed column also gives back the stack spacing
+            .padding(.leading, hovering ? 0 : -8)
 
             if !ticket.status.isEmpty {
                 Text(ticket.status)
@@ -1089,6 +1178,7 @@ struct TicketRow: View {
                     .frame(width: quietStatus || hovering ? 0 : nil, alignment: .trailing)
                     .clipped()
                     .opacity(quietStatus || hovering ? 0 : (settled ? 0.55 : 1))
+                    .padding(.leading, quietStatus || hovering ? -8 : 0)
             }
         }
         .padding(.horizontal, 8)
@@ -1287,7 +1377,8 @@ struct TicketRow: View {
 
     /// The state icon doubles as the row's next action on hover.
     private var hasHoverAction: Bool {
-        hovering && (working || pausedState || failed || state == .analyzed)
+        hovering && (working || pausedState || failed || state == .analyzed
+                     || state == .inconclusive)
     }
 
     private var hoverIcon: String {
@@ -1295,6 +1386,7 @@ struct TicketRow: View {
         if pausedState || state == .analyzed { return "play.fill" }
         if working { return "pause.fill" }
         if failed { return "arrow.clockwise" }
+        if state == .inconclusive { return "arrow.clockwise" }
         return state.symbol
     }
 
@@ -1402,16 +1494,15 @@ struct RowActionStyle: ButtonStyle {
     private struct RowActionLabel: View {
         let configuration: ButtonStyle.Configuration
         @UEnvironment(\.isEnabled) private var isEnabled
-        @UState private var over = false
 
+        // hover is drawn by `rowActionHover` alone; this only marks a press
         var body: some View {
             configuration.label
                 .frame(width: RowActionStyle.boxSize, height: RowActionStyle.boxSize)
                 .background(RoundedRectangle(cornerRadius: 5)
-                    .fill(Color.primary.opacity(configuration.isPressed ? 0.16 : (over ? 0.09 : 0))))
+                    .fill(Color.primary.opacity(configuration.isPressed ? 0.16 : 0)))
                 .contentShape(Rectangle())
                 .opacity(isEnabled ? 1 : 0.35)
-                .onHover { over = $0 }
         }
     }
 }
