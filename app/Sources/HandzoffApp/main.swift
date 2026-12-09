@@ -238,6 +238,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         guard let button = statusItem?.button, let window = button.window,
               let screenFrame = window.screen?.visibleFrame else { return }
+        // A panel that reports !isVisible can still be on screen (e.g. after
+        // the app was hidden and unhidden, or across a Space switch). Building
+        // a new one on top would orphan it: a stale, unclosable window that
+        // swallows clicks. Tear down every earlier panel first.
+        closeAllPanels()
 
         let rootView = PanelView(onResizeContent: { [weak self] height in
             self?.resizePanel(toContentHeight: height)
@@ -329,6 +334,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel?.orderOut(nil)
         if let monitor = clickMonitor { NSEvent.removeMonitor(monitor) }
         clickMonitor = nil
+    }
+
+    /// Closes the current panel and any earlier one still around, so only
+    /// the panel `togglePanel` is about to create can ever be on screen.
+    private func closeAllPanels() {
+        hidePanel()
+        for window in NSApp.windows where window is KeyablePanel {
+            window.delegate = nil
+            window.orderOut(nil)
+            window.close()
+        }
+        panel = nil
     }
 
     func updateButton() {
