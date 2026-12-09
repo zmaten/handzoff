@@ -9,6 +9,7 @@
 | `previews/sizes.png` | Generated. 16–256 px on light and dark desktops. |
 | `../../raycast/assets/icon.png` | Generated. Raycast extension icon (512×512), shown for the extension and its "Search Tickets" command. |
 | `../../favicon.png` | Generated. Project icon (256×256) that T3 Code picks up from the repo root: the app icon cropped to its body. |
+| `logo.png` | Generated. The same crop at 512×512, shown at the top of the repo `README.md`. |
 | `../../favicon-black.png`, `previews/black.png` | Generated. Variant for comparison (not shipped): flat black body, no gradient or glow, only a faint light rim inside the edge. |
 | `../build/AppIcon.iconset`, `../build/AppIcon.icns` | Generated. What `build-app.sh` bundles (`CFBundleIconFile = AppIcon`). |
 | `../Sources/HandzoffCore/HandsGlyph.swift` | Generated. The hands path data for the menu bar item. |

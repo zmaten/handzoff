@@ -255,6 +255,8 @@ save(composeIcon(dark, pixels: 512), "../raycast/assets/icon.png")
 let faviconCanvas = body.insetBy(dx: -8, dy: -8)
 save(composeIcon(dark, pixels: 256, canvas: faviconCanvas), "../favicon.png")
 save(composeIcon(black, pixels: 256, canvas: faviconCanvas), "../favicon-black.png")
+// README logo: same crop, 512 px so it stays sharp at 256 pt on retina screens
+save(composeIcon(dark, pixels: 512, canvas: faviconCanvas), "Icon/logo.png")
 save(composeIcon(black, pixels: 1024), "Icon/previews/black.png")
 
 // MARK: - Previews

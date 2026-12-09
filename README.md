@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="favicon.png" alt="Handzoff logo: two raised hands" width="128" height="128">
+  <img src="app/Icon/logo.png" alt="Handzoff logo: two raised hands" width="256" height="256">
 </p>
 
 # Handzoff
