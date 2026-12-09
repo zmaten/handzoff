@@ -246,7 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         let rootView = PanelView(onResizeContent: { [weak self] height in
             self?.resizePanel(toContentHeight: height)
-        }).environmentObject(store)
+        }).modifier(PanelBackdrop()).environmentObject(store)
         snapshotSource = AnyView(rootView)
         let hosting = NSHostingView(rootView: rootView)
         let ideal = hosting.fittingSize

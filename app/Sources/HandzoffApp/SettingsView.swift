@@ -17,6 +17,7 @@ struct SettingsView: View {
     @UState private var agentPrompt = ""
     @UState private var analyzePrompt = ""
     @UState private var testPrompt = ""
+    @AppStorage(PanelOpacity.key) private var panelOpacity = PanelOpacity.default
 
     var body: some View {
         ScrollView {
@@ -31,6 +32,21 @@ struct SettingsView: View {
                     field("Workspace root (contains the repos)", $workspaceRoot, "/path/to/workspace")
                     field("Ticket context root", $contextDir, "/path/to/ticket-context")
                     field("Editor app (opens worktrees, logs and reports)", $editorApp, "Visual Studio Code")
+                }
+
+                section("Appearance") {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Panel opacity").font(.caption).foregroundStyle(.secondary)
+                        HStack(spacing: 8) {
+                            Text("Glass").font(.caption2).foregroundStyle(.secondary)
+                            Slider(value: $panelOpacity, in: 0...1)
+                                .controlSize(.small)
+                            Text("Solid").font(.caption2).foregroundStyle(.secondary)
+                        }
+                        Text("Applies right away, without Save.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
 
                 section("Tuning") {
