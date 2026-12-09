@@ -1,13 +1,16 @@
 import AppKit
 
-// Frames a raw panel snapshot for the README: gradient backdrop, a dark menu
-// bar strip carrying the status item, the panel hanging below it with rounded
-// corners and a shadow. All inputs are 2x renders.
+// Frames a raw panel snapshot for the README: a backdrop (the wallpaper still
+// from wallpaper.swift, cropped to fill, or a gradient without one), a dark
+// menu bar strip carrying the status item, the panel hanging below it with
+// rounded corners and a shadow. All inputs are 2x renders.
 //
-//   swift Screenshots/frame.swift <panel.png> <menubar-preview.png> <out.png>
+//   swift Screenshots/frame.swift <panel.png> <menubar-preview.png> <out.png> [wallpaper.png]
 
 let args = CommandLine.arguments
-guard args.count == 4 else { fatalError("usage: frame.swift panel.png menubar.png out.png") }
+guard args.count == 4 || args.count == 5 else {
+    fatalError("usage: frame.swift panel.png menubar.png out.png [wallpaper.png]")
+}
 func load(_ p: String) -> NSBitmapImageRep {
     NSBitmapImageRep(data: try! Data(contentsOf: URL(fileURLWithPath: p)))!
 }
@@ -37,7 +40,16 @@ func rgb(_ h: UInt32) -> NSColor {
             blue: CGFloat(h & 0xFF) / 255, alpha: 1)
 }
 let canvas = NSRect(x: 0, y: 0, width: W, height: H)
-NSGradient(colors: [rgb(0x23304F), rgb(0x3B2A55), rgb(0x18122A)])!.draw(in: canvas, angle: -60)
+if args.count == 5 {
+    // wallpaper, scaled to fill the canvas and centred
+    let wall = load(args[4])
+    let ww = CGFloat(wall.pixelsWide), wh = CGFloat(wall.pixelsHigh)
+    let k = max(W / ww, H / wh)
+    NSImage(cgImage: wall.cgImage!, size: NSSize(width: ww, height: wh))
+        .draw(in: NSRect(x: (W - ww * k) / 2, y: (H - wh * k) / 2, width: ww * k, height: wh * k))
+} else {
+    NSGradient(colors: [rgb(0x23304F), rgb(0x3B2A55), rgb(0x18122A)])!.draw(in: canvas, angle: -60)
+}
 
 // menu bar strip
 let bar = NSRect(x: 0, y: H - barH, width: W, height: barH)

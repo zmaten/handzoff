@@ -1,6 +1,7 @@
 #!/bin/zsh
 # README screenshots: renders the panel on a made-up board (HANDZOFF_DEMO=1,
-# fictional tickets only) and frames it under a menu bar strip.
+# fictional tickets only) and frames it under a menu bar strip, over a still of
+# the current desktop wallpaper (a gradient when it cannot be read).
 #   cd app && ./screenshots.sh      → ../docs/screenshots/{board,inbox}.png
 set -euo pipefail
 cd "${0:A:h}"
@@ -10,10 +11,12 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$out"
 .build/debug/handzoff-app --menubar-preview "$tmp/menubar.png" >/dev/null
+wall=()
+swift Screenshots/wallpaper.swift "$tmp/wallpaper.png" && wall=("$tmp/wallpaper.png")
 for tab in board inbox; do
   # scratch home, no config, offline: nothing real is read or written
   HANDZOFF_HOME="$tmp/home" HANDZOFF_CONFIG="$tmp/none.env" HANDZOFF_CONTEXT_DIR="$tmp/ctx" \
   HANDZOFF_FORCE_OFFLINE=1 HANDZOFF_DEMO=1 HANDZOFF_SNAPSHOT_TAB=$tab \
   HANDZOFF_SNAPSHOT="$tmp/$tab.png" .build/debug/handzoff-app >/dev/null
-  swift Screenshots/frame.swift "$tmp/$tab.png" "$tmp/menubar.png" "$out/$tab.png"
+  swift Screenshots/frame.swift "$tmp/$tab.png" "$tmp/menubar.png" "$out/$tab.png" $wall
 done
