@@ -57,12 +57,14 @@ extension StateTone {
 extension TicketState {
     /// Hue carries the tone; the icon carries the stage. Two attention states
     /// get their own hue so one purple does not stand for three different
-    /// asks: a review is teal, and paused is grey because it asks nothing
+    /// asks: a review is teal, a finished analysis is indigo (questions keep
+    /// the purple), and paused is grey because it asks nothing
     /// until you choose to resume it.
     var color: Color {
         switch self {
         case .needsReview: return .teal
         case .paused: return .gray
+        case .analyzed: return .indigo
         default: return tone.color
         }
     }
@@ -72,6 +74,7 @@ extension TicketState {
         switch self {
         case .needsReview: return Color(nsColor: .systemTeal)
         case .paused: return Color(nsColor: .systemGray)
+        case .analyzed: return Color(nsColor: .systemIndigo)
         default: return tone.washColor
         }
     }
@@ -80,7 +83,7 @@ extension TicketState {
         switch self {
         case .settled: return "checkmark.circle.fill"
         case .failed: return "exclamationmark.triangle.fill"
-        case .inconclusive: return "questionmark.circle.fill"
+        case .inconclusive: return "testtube.2"
         case .needsInput: return "questionmark.bubble.fill"
         case .needsReview: return "text.magnifyingglass"
         case .tested: return "checkmark.seal.fill"

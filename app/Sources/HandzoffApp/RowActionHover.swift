@@ -11,8 +11,7 @@ struct RowActionHover: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .frame(width: 24, height: 22)
-            .opacity(over ? 1 : 0.8)
+            .frame(width: 24, height: 24)
             .scaleEffect(over ? 1.12 : 1)
             .background(
                 RoundedRectangle(cornerRadius: 6)
