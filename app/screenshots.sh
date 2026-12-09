@@ -13,7 +13,7 @@ mkdir -p "$out"
 .build/debug/handzoff-app --menubar-preview "$tmp/menubar.png" >/dev/null
 wall=()
 swift Screenshots/wallpaper.swift "$tmp/wallpaper.png" && wall=("$tmp/wallpaper.png")
-# board: a failed run among running agents; inbox: calm, nothing failed
+# board: a failed run among running agents; inbox: calm, nothing running or failed
 for tab demo in board board inbox calm; do
   # scratch home, no config, offline: nothing real is read or written
   HANDZOFF_HOME="$tmp/home" HANDZOFF_CONFIG="$tmp/none.env" HANDZOFF_CONTEXT_DIR="$tmp/ctx" \

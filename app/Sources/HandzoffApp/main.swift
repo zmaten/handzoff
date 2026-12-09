@@ -101,7 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // the autotest injects synthetic tickets; they must never reach the
         // real Raycast snapshot
         let autotest = ProcessInfo.processInfo.environment["HANDZOFF_AUTOTEST"] == "1"
-        // HANDZOFF_DEMO=1 (or =board) shows a failed run; =calm has none
+        // HANDZOFF_DEMO=1 (or =board): a failed run among running agents;
+        // =calm: neither, only tickets waiting on you
         let demoMode = ProcessInfo.processInfo.environment["HANDZOFF_DEMO"]
         let demo = demoMode != nil
         if !autotest && !demo {
@@ -125,20 +126,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notifier.activate()
 
         if autotest { startAutotest() }
-        if demo { startDemo(failedRun: demoMode != "calm") }
+        if demo { startDemo(calm: demoMode == "calm") }
     }
 
     /// README screenshots: opens the panel on a made-up board, renders it to
     /// HANDZOFF_SNAPSHOT and exits. Driven by app/screenshots.sh.
-    private func startDemo(failedRun: Bool) {
-        store.demoInject(failedRun: failedRun)
+    private func startDemo(calm: Bool) {
+        store.demoInject(calm: calm)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            self?.store.demoInject(failedRun: failedRun)
+            self?.store.demoInject(calm: calm)
             self?.togglePanel()
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
             // a refresh may have run meanwhile; put the demo board back
-            self?.store.demoInject(failedRun: failedRun)
+            self?.store.demoInject(calm: calm)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                 self?.writeSnapshot()
                 self?.writeStatusItemSnapshot()

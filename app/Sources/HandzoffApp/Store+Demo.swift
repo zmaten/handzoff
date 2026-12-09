@@ -3,10 +3,10 @@ import HandzoffCore
 
 /// Made-up board for README screenshots (`HANDZOFF_DEMO=1`, see
 /// `app/screenshots.sh`). Every ticket is fictional, so a screenshot never
-/// shows real Jira data. Without `failedRun`, WEB-412 is still implementing
-/// instead of failed, so the status item shows the calm running state.
+/// shows real Jira data. `calm` drops the failed run and every running
+/// agent, so the status item shows plain hands with the needs-you glow.
 extension Store {
-    func demoInject(failedRun: Bool = true) {
+    func demoInject(calm: Bool = false) {
         let sprint = TicketSection(name: "Sprint 42", jql: "")
         let tickets = [
             Ticket(key: "WEB-412", summary: "Checkout total ignores the discount code on mobile", status: "To Do"),
@@ -27,22 +27,21 @@ extension Store {
                        errorPhase: phase, errorMessage: message)
         }
         agentStates.entries = [
-            "WEB-412": failedRun
-                ? entry("implement", exit: 1, phase: .implementation,
-                        message: "npm test: 2 failing (checkout.spec.ts)")
-                : entry("implement"),
             "WEB-405": entry("analyze"),
             "WEB-389": entry("test", exit: 0, test: "pass"),
-            "API-240": entry("analyze"),
-            "WEB-417": entry("implement"),
-            "API-236": entry("test"),
         ]
-        failedAgents = failedRun ? ["WEB-412"] : []
+        if !calm {
+            agentStates.entries["WEB-412"] = entry("implement", exit: 1, phase: .implementation,
+                                                   message: "npm test: 2 failing (checkout.spec.ts)")
+            agentStates.entries["API-240"] = entry("analyze")
+            agentStates.entries["WEB-417"] = entry("implement")
+            agentStates.entries["API-236"] = entry("test")
+        }
+        failedAgents = calm ? [] : ["WEB-412"]
         waitingAgents = ["WEB-398"]
         needsReviewKeys = ["API-231"]
         pausedAgents = ["WEB-405"]
-        activeAgents = ["API-240", "WEB-417", "API-236"]
-        if !failedRun { activeAgents.insert("WEB-412") }
+        activeAgents = calm ? [] : ["API-240", "WEB-417", "API-236"]
         inconclusiveAgents = []
         newKeys = ["WEB-420"]
 
