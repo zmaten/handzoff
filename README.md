@@ -14,6 +14,17 @@ agent on it in three phases you start with one click: **Analyze**,
 which failed, and which are waiting for you — to review a change or to answer
 a question the agent stopped on.
 
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/board.png" alt="The Board tab: tickets grouped into Needs you, Verified, Running and Not started"></td>
+    <td width="50%"><img src="docs/screenshots/inbox.png" alt="The Inbox tab: only the tickets waiting on you"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Board</b> — every ticket in the sprint, grouped by what its agent is doing</td>
+    <td align="center"><b>Inbox</b> — only what needs you: a failed run, a question, a change to review</td>
+  </tr>
+</table>
+
 It has three parts:
 
 | Part | What it is |
@@ -124,6 +135,9 @@ Paths must not contain spaces.
 ./test.sh        # engine syntax, engine ↔ app contract, engine smoke test, Swift tests, Raycast build
 ./install.sh     # build, install and relaunch the app
 ```
+
+The screenshots above come from `app/screenshots.sh`: it renders the panel on a
+made-up board (`HANDZOFF_DEMO=1`), so no real ticket ever shows up in them.
 
 `AGENTS.md` has the architecture notes and the pitfalls already hit once.
 

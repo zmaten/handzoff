@@ -1,0 +1,66 @@
+import Foundation
+import HandzoffCore
+
+/// Made-up board for README screenshots (`HANDZOFF_DEMO=1`, see
+/// `app/screenshots.sh`). Every ticket is fictional, so a screenshot never
+/// shows real Jira data.
+extension Store {
+    func demoInject() {
+        let sprint = TicketSection(name: "Sprint 42", jql: "")
+        let tickets = [
+            Ticket(key: "WEB-412", summary: "Checkout total ignores the discount code on mobile", status: "To Do"),
+            Ticket(key: "WEB-398", summary: "Export invoices as CSV from the billing page", status: "To Do"),
+            Ticket(key: "API-231", summary: "Rate-limit the public search endpoint", status: "To Do"),
+            Ticket(key: "WEB-405", summary: "Remember the last used filter on the orders list", status: "To Do"),
+            Ticket(key: "WEB-389", summary: "Password reset links expire too early", status: "To Do"),
+            Ticket(key: "API-240", summary: "Webhook retries stop after the first timeout", status: "To Do"),
+            Ticket(key: "WEB-417", summary: "Dark mode for the settings screen", status: "To Do"),
+            Ticket(key: "API-236", summary: "Paginate the audit log API", status: "To Do"),
+            Ticket(key: "WEB-420", summary: "Keyboard shortcuts for the ticket list", status: "To Do"),
+            Ticket(key: "WEB-421", summary: "Upgrade the date picker component", status: "To Do"),
+            Ticket(key: "API-244", summary: "Flaky login test on CI", status: "To Do"),
+        ]
+        func entry(_ mode: String, exit: Int? = nil, test: String? = nil,
+                   phase: ErrorPhase? = nil, message: String? = nil) -> AgentEntry {
+            AgentEntry(pid: 0, exit: exit, files: 0, mode: mode, testResult: test,
+                       errorPhase: phase, errorMessage: message)
+        }
+        agentStates.entries = [
+            "WEB-412": entry("implement", exit: 1, phase: .implementation,
+                             message: "npm test: 2 failing (checkout.spec.ts)"),
+            "WEB-405": entry("analyze"),
+            "WEB-389": entry("test", exit: 0, test: "pass"),
+            "API-240": entry("analyze"),
+            "WEB-417": entry("implement"),
+            "API-236": entry("test"),
+        ]
+        failedAgents = ["WEB-412"]
+        waitingAgents = ["WEB-398"]
+        needsReviewKeys = ["API-231"]
+        pausedAgents = ["WEB-405"]
+        activeAgents = ["API-240", "WEB-417", "API-236"]
+        inconclusiveAgents = []
+        newKeys = ["WEB-420"]
+
+        let archived = [
+            Ticket(key: "WEB-377", summary: "Broken avatar upload on Safari", status: "Done", statusCategory: "Done"),
+            Ticket(key: "API-219", summary: "Return 404 instead of 500 for unknown orders", status: "Done", statusCategory: "Done"),
+            Ticket(key: "WEB-381", summary: "Sort the team list alphabetically", status: "Done", statusCategory: "Done"),
+        ]
+        settledTickets = archived
+        settledKeys = Set(archived.map(\.key))
+        hiddenKeys = []
+        extraTickets = []
+        snoozedUntil = [:]
+
+        selectedModel = "opencode/x-preview-f-free"
+        availableModels = [selectedModel]
+        sections = [sprint]
+        collapsedSections = []
+        self.tickets = tickets
+        sectionResults = [SectionResult(section: sprint, tickets: tickets, error: nil)]
+        lastError = nil
+        isOffline = false
+        lastRefresh = Date()
+    }
+}

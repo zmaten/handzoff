@@ -101,7 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // the autotest injects synthetic tickets; they must never reach the
         // real Raycast snapshot
         let autotest = ProcessInfo.processInfo.environment["HANDZOFF_AUTOTEST"] == "1"
-        if !autotest {
+        let demo = ProcessInfo.processInfo.environment["HANDZOFF_DEMO"] == "1"
+        if !autotest && !demo {
             snapshotCancellable = store.objectWillChange
                 .debounce(for: .milliseconds(500), scheduler: RunLoop.main)
                 .sink { [weak self] _ in
@@ -122,6 +123,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notifier.activate()
 
         if autotest { startAutotest() }
+        if demo { startDemo() }
+    }
+
+    /// README screenshots: opens the panel on a made-up board, renders it to
+    /// HANDZOFF_SNAPSHOT and exits. Driven by app/screenshots.sh.
+    private func startDemo() {
+        store.demoInject()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.store.demoInject()
+            self?.togglePanel()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            // a refresh may have run meanwhile; put the demo board back
+            self?.store.demoInject()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                self?.writeSnapshot()
+                exit(0)
+            }
+        }
     }
 
     /// Headless reproduction harness: opens the panel and churns ticket state
