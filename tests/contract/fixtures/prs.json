@@ -1,6 +1,26 @@
 {
+  "ABC-ANSWERED": [
+    {
+      "answered": true,
+      "base": "main",
+      "branch": "feat/x",
+      "checks": "pass",
+      "draft": false,
+      "head": "0123abc",
+      "mergeable": "mergeable",
+      "number": 9,
+      "repo": "api",
+      "review": "changes_requested",
+      "state": "open",
+      "threads": 2,
+      "title": "fix: ABC-1 \"quoted\" title",
+      "updatedAt": "2026-01-02T03:04:05Z",
+      "url": "https://github.com/acme/repo/pull/9"
+    }
+  ],
   "ABC-PASS": [
     {
+      "answered": false,
       "base": "main",
       "branch": "feat/x",
       "checks": "pass",
@@ -17,6 +37,7 @@
       "url": "https://github.com/acme/repo/pull/7"
     },
     {
+      "answered": false,
       "base": "main",
       "branch": "feat/x",
       "checks": "none",
@@ -35,6 +56,7 @@
   ],
   "ABC-PAUSED": [
     {
+      "answered": false,
       "base": "main",
       "branch": "feat/x",
       "checks": "pending",
@@ -53,6 +75,7 @@
   ],
   "ABC-RUN": [
     {
+      "answered": false,
       "base": "main",
       "branch": "feat/x",
       "checks": "fail",

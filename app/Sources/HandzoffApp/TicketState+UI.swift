@@ -62,7 +62,7 @@ extension TicketState {
     /// until you choose to resume it.
     var color: Color {
         switch self {
-        case .needsReview: return .teal
+        case .needsReview, .prFeedback: return .teal
         case .paused: return .gray
         case .analyzed: return .indigo
         default: return tone.color
@@ -72,7 +72,7 @@ extension TicketState {
     /// Row background wash, matching `color`.
     var washColor: Color {
         switch self {
-        case .needsReview: return Color(nsColor: .systemTeal)
+        case .needsReview, .prFeedback: return Color(nsColor: .systemTeal)
         case .paused: return Color(nsColor: .systemGray)
         case .analyzed: return Color(nsColor: .systemIndigo)
         default: return tone.washColor
@@ -94,6 +94,9 @@ extension TicketState {
         case .new: return "sparkles"
         case .analyzed: return "doc.text.fill"
         case .idle: return "circle.dotted"
+        case .inReview: return "arrow.triangle.pull"
+        case .prFeedback: return "text.bubble.fill"
+        case .prFailing: return "xmark.octagon.fill"
         }
     }
 }

@@ -23,6 +23,12 @@ public enum TicketState: Int, CaseIterable {
     case new = 10
     case tested = 11
     case idle = 12
+    /// A pull request is open and waiting on someone else: checks or reviewers.
+    case inReview = 13
+    /// A reviewer asked for changes, left a comment, or approved: your move.
+    case prFeedback = 14
+    /// Checks fail or the branch conflicts with its base.
+    case prFailing = 15
 
     public var label: String {
         switch self {
@@ -39,6 +45,9 @@ public enum TicketState: Int, CaseIterable {
         case .analyzed: return "analyzed"
         case .tested: return "tested"
         case .idle: return "queued"
+        case .inReview: return "in review"
+        case .prFeedback: return "pull request needs you"
+        case .prFailing: return "pull request blocked"
         }
     }
 }

@@ -45,6 +45,15 @@ extension Store {
         agentStates.entries["TST-PARKED"] = AgentEntry(pid: 0, exit: 0, files: 0,
                                                        mode: "test", testResult: "pass")
         agentStates.entries[paused] = AgentEntry(pid: 0, exit: nil, files: 0, mode: "analyze")
+        // one row per pull request state: waiting on others, feedback, blocked
+        pullRequests.entries["TST-PR-OPEN"] = [PullRequest(repo: "web", number: 12, checks: .pending)]
+        pullRequests.entries["TST-PR-FEEDBACK"] = [
+            PullRequest(repo: "web", number: 13, review: .changesRequested, threads: 2),
+        ]
+        pullRequests.entries["TST-PR-BLOCKED"] = [
+            PullRequest(repo: "web", number: 14, checks: .fail),
+            PullRequest(repo: "api", number: 7, checks: .pass, review: .approved),
+        ]
         for (index, key) in running.enumerated() {
             activeAgents.insert(key)
             agentStates.entries[key] = AgentEntry(pid: 0, exit: nil, files: 0,
@@ -54,6 +63,9 @@ extension Store {
             Ticket(key: "TST-FAILED", summary: "failed run", status: "Backlog"),
             Ticket(key: "TST-INPUT", summary: "waiting on a question", status: "Backlog"),
             Ticket(key: "TST-REVIEW", summary: "ready for review", status: "Backlog"),
+            Ticket(key: "TST-PR-BLOCKED", summary: "pull request with failing checks", status: "Backlog"),
+            Ticket(key: "TST-PR-FEEDBACK", summary: "pull request with review feedback", status: "Backlog"),
+            Ticket(key: "TST-PR-OPEN", summary: "pull request waiting for review", status: "Backlog"),
             Ticket(key: "TST-RUN-A", summary: "analysing", status: "Backlog"),
             Ticket(key: "TST-RUN-I", summary: "implementing", status: "Backlog"),
             Ticket(key: "TST-RUN-T", summary: "testing", status: "Backlog"),

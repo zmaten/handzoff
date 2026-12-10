@@ -9,6 +9,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
 
     var onAnalyze: ((String) -> Void)?
     var onFinish: ((String) -> Void)?
+    var onPullRequest: ((String) -> Void)?
 
     func activate() {
         // UNUserNotificationCenter aborts without a proper app bundle
@@ -21,6 +22,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
                                    intentIdentifiers: []),
             UNNotificationCategory(identifier: "FINISH",
                                    actions: [UNNotificationAction(identifier: "SHOW", title: "Show")],
+                                   intentIdentifiers: []),
+            UNNotificationCategory(identifier: "PULLREQUEST",
+                                   actions: [UNNotificationAction(identifier: "OPEN", title: "Open")],
                                    intentIdentifiers: []),
         ])
         center.requestAuthorization(options: [.alert]) { _, _ in }
@@ -37,6 +41,21 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
             UNNotificationRequest(identifier: key, content: content, trigger: nil))
     }
 
+    /// A pull request changed in a way that concerns the user: checks failed,
+    /// a reviewer answered, it merged. One notification per ticket; a newer
+    /// one replaces it.
+    func postPullRequest(key: String, title: String, body: String) {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.categoryIdentifier = "PULLREQUEST"
+        content.userInfo = ["key": key]
+        content.sound = .default
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "pr-" + key, content: content, trigger: nil))
+    }
+
     func postNewTicket(_ ticket: Ticket) {
         guard Bundle.main.bundleIdentifier != nil else { return }
         let content = UNMutableNotificationContent()
@@ -51,9 +70,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
     func userNotificationCenter(_ center: UNUserNotificationCenter,
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        let key = response.notification.request.identifier
-        let category = response.notification.request.content.categoryIdentifier
+        let content = response.notification.request.content
+        let key = content.userInfo["key"] as? String ?? response.notification.request.identifier
+        let category = content.categoryIdentifier
         switch (category, response.actionIdentifier) {
+        case ("PULLREQUEST", "OPEN"), ("PULLREQUEST", UNNotificationDefaultActionIdentifier):
+            Task { @MainActor in self.onPullRequest?(key) }
         case ("NEWTICKET", "ANALYZE"):
             Task { @MainActor in self.onAnalyze?(key) }
         case ("FINISH", "SHOW"), ("FINISH", UNNotificationDefaultActionIdentifier):

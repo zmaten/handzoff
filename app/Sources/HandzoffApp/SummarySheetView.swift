@@ -131,21 +131,26 @@ struct MarkdownText: View {
     }
 }
 
-/// Shown when clicking a needs-review ticket: agent's implementation summary
-/// plus the changed files per repo.
+/// Shown when clicking a ticket that waits for review or has a pull request:
+/// the agent's implementation summary, the changed files per repo, and the
+/// pull request — opening one, pushing to it, or handing its feedback back to
+/// the agent. Publishing only ever starts from a button here.
 struct SummarySheetView: View {
     let ticket: Ticket
     @UEnvironmentObject var store: Store
     @UEnvironment(\.dismiss) private var dismiss
     @UState private var text = ""
     @UState private var repos: [(name: String, files: [String])] = []
+    @UState private var title = ""
+    /// A publish was started from this sheet, so its outcome is shown here.
+    @UState private var published = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(ticket.key)
                     .font(.headline)
-                    .foregroundStyle(StateTone.attention.color)
+                    .foregroundStyle(store.state(for: ticket).color)
                 Text(ticket.summary)
                     .font(.callout)
                     .lineLimit(1)
@@ -176,6 +181,10 @@ struct SummarySheetView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if !store.isAnalysisTicket(ticket.key) {
+                Divider()
+                pullRequestSection
+            }
             Divider()
             HStack {
                 Button("Open worktree") {
@@ -201,11 +210,116 @@ struct SummarySheetView: View {
             }
         }
         .padding(16)
-        .frame(width: 480, height: 440)
+        .frame(width: 480, height: 520)
         .onAppear {
             let summary = store.implementationSummary(ticket)
             text = summary?.text ?? ""
             repos = summary?.repos ?? []
+            let key = ticket.key
+            Task {
+                let proposed = await store.proposedPullRequestTitle(key)
+                if title.isEmpty { title = proposed }
+            }
         }
+    }
+
+    private var status: PullRequestStatus? { store.pullRequestStatus(ticket.key) }
+    private var publishing: Bool { store.publishingKeys.contains(ticket.key) }
+    private var agentBusy: Bool {
+        store.activeAgents.contains(ticket.key) || store.pendingActions[ticket.key] != nil
+    }
+
+    @ViewBuilder
+    private var pullRequestSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            let listed = (status?.open ?? []) + (status?.merged ?? [])
+            ForEach(listed) { pr in
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.triangle.pull")
+                        .font(.caption)
+                        .foregroundStyle(tint(pr))
+                    Text(pr.statusLine)
+                        .font(.caption)
+                        .lineLimit(1)
+                    Spacer()
+                    Button("Open") { store.openPullRequest(pr) }
+                        .buttonStyle(.link)
+                        .controlSize(.small)
+                }
+            }
+            if publishing {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text("Publishing: committing, pushing, opening the pull request…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else if status?.isOpen == true {
+                HStack {
+                    if store.canPublish(ticket) {
+                        Button("Push changes to the pull request") { publish() }
+                            .buttonStyle(.borderedProminent)
+                    }
+                    if status?.hasFailingChecks == true {
+                        Button("Fix failing checks") {
+                            store.fixFailingChecks(ticket)
+                            dismiss()
+                        }
+                        .disabled(agentBusy)
+                        .help("The agent gets the failing checks and their logs. It changes the worktree only; you push.")
+                    }
+                    if status?.hasFeedback == true {
+                        Button("Address review comments") {
+                            store.addressReviewComments(ticket)
+                            dismiss()
+                        }
+                        .disabled(agentBusy)
+                        .help("The agent gets the unresolved review threads. It changes the worktree only; you push.")
+                    }
+                    if let reply = store.reviewReplyPath(ticket.key) {
+                        Button("Reply notes") { store.openPath(reply) }
+                            .help("What the agent did about each review thread")
+                    }
+                }
+                .controlSize(.small)
+            } else if store.canPublish(ticket) {
+                HStack {
+                    TextField("Pull request title", text: $title)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.caption)
+                    Button(store.config.pullRequestDraft ? "Open draft pull request" : "Open pull request") {
+                        publish()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                Text("Commits the changes above, pushes the ticket branch and opens the pull request.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else if listed.isEmpty {
+                Text(agentBusy ? "An agent is working on this ticket."
+                               : "Nothing to publish yet: no finished changes in the worktrees.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if published, !publishing, let script = store.scriptStatus, script.exit != 0 {
+                Text(script.error.isEmpty ? "Publishing failed (exit \(script.exit))." : script.error)
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .lineLimit(3)
+                    .textSelection(.enabled)
+            }
+        }
+    }
+
+    private func publish() {
+        published = true
+        store.publish(ticket, title: status?.isOpen == true ? "" : title)
+    }
+
+    private func tint(_ pr: PullRequest) -> Color {
+        guard pr.state == .open else { return .secondary }
+        return (PullRequestStatus([pr]).ticketState ?? .inReview).color
     }
 }

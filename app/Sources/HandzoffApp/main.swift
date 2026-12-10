@@ -123,6 +123,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notifier.onFinish = { [weak self] key in
             self?.store.finishByKey(key)
         }
+        notifier.onPullRequest = { [weak self] key in
+            guard let store = self?.store else { return }
+            store.openPullRequests(Ticket(key: key, summary: "", status: ""))
+        }
         notifier.activate()
 
         if autotest { startAutotest() }
@@ -166,6 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.store.testInject(round: self.autotestRounds)
                 guard self.autotestRounds >= 30 else { return }
                 self.writeSnapshot()
+                self.writeSheetSnapshot()
                 print("AUTOTEST PASSED")
                 exit(0)
             }
@@ -198,6 +203,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             rep = r
         }
         try? rep?.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+    }
+
+    /// Autotest only: the review sheet of one synthetic ticket, rendered to
+    /// HANDZOFF_SNAPSHOT_SHEET, so its pull request section can be looked at
+    /// without clicking through the app. HANDZOFF_SNAPSHOT_SHEET_KEY picks the
+    /// ticket.
+    private func writeSheetSnapshot() {
+        let environment = ProcessInfo.processInfo.environment
+        guard let path = environment["HANDZOFF_SNAPSHOT_SHEET"] else { return }
+        let key = environment["HANDZOFF_SNAPSHOT_SHEET_KEY"] ?? "TST-PR-BLOCKED"
+        let ticket = store.tickets.first { $0.key == key } ?? Ticket(key: key, summary: "", status: "")
+        let sheet = SummarySheetView(ticket: ticket)
+            .environmentObject(store)
+            .background(Color(nsColor: .windowBackgroundColor))
+        let hosting = NSHostingView(rootView: sheet)
+        hosting.appearance = NSAppearance(named: .darkAqua)
+        hosting.frame = NSRect(origin: .zero, size: hosting.fittingSize)
+        let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.contentView = hosting
+        window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+        window.orderFront(nil)
+        hosting.layoutSubtreeIfNeeded()
+        guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { return }
+        hosting.cacheDisplay(in: hosting.bounds, to: rep)
+        try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+        print("AUTOTEST sheet snapshot \(path)")
     }
 
     /// Autotest only: render the panel content to a PNG so a run leaves a
@@ -351,9 +383,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func updateButton() {
         guard let button = statusItem?.button else { return }
         let visibleKeys = Set(store.visibleTickets.map(\.key))
-        let failed = store.failedAgents.intersection(visibleKeys).count
+        // counted by row state, so a ticket that moved on to a pull request is
+        // not still counted for the review it already had
+        let states = store.visibleTickets.map { store.state(for: $0) }
+        let failed = states.count { $0.tone == .error }
         let waiting = store.waitingAgents.intersection(visibleKeys).count
-        let review = store.needsReviewKeys.intersection(visibleKeys).count
+        let review = states.count { $0 == .needsReview || $0 == .prFeedback }
         // same grammar as the rows: the dot only ever names the tone that
         // outranks the others, never a private menubar palette
         menubarState = (store.menuCount, store.workingCount > 0, failed > 0,

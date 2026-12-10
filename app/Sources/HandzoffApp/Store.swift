@@ -85,6 +85,16 @@ final class Store: ObservableObject {
     /// Brief menubar flash when the periodic fetch finds arrivals.
     @Published var newTicketGlow = false
     @Published var needsReviewKeys: Set<String> = []
+    /// Pull requests per ticket, as the engine last read them (`state/prs.json`).
+    @Published var pullRequests = PullRequestsFile()
+    /// Tickets whose worktrees hold work their pull request does not have yet.
+    @Published var unpublishedKeys: Set<String> = []
+    /// Tickets being published right now (`handzoff pr` is running).
+    @Published var publishingKeys: Set<String> = []
+    var syncingPullRequests = false
+    /// Settled tickets the app pulled back onto the board because their pull
+    /// request needs the user. They return to the archive once it no longer does.
+    var reactivatedKeys: Set<String> = []
     @Published var lastError: String?
     /// True while at least one section is showing its last successful cache.
     @Published var isOffline = false
@@ -108,8 +118,8 @@ final class Store: ObservableObject {
     @Published var availableModels: [String] = []
     /// `provider/id` → friendly name, from the OpenCode service when it runs.
     @Published var modelNames: [String: String] = [:]
-    private let defaults = UserDefaults.standard
-    private let notifier = Notifier.shared
+    let defaults = UserDefaults.standard
+    let notifier = Notifier.shared
 
     private var seenKeys: Set<String>
     private var retryWorkItem: DispatchWorkItem?
@@ -152,6 +162,7 @@ final class Store: ObservableObject {
         }
         hiddenKeys = Set(defaults.stringArray(forKey: "hiddenTickets") ?? [])
         seenKeys = Set(defaults.stringArray(forKey: "seenTickets") ?? [])
+        reactivatedKeys = Set(defaults.stringArray(forKey: Self.reactivatedKey) ?? [])
 
         recentModels = defaults.stringArray(forKey: Self.recentModelsKey) ?? []
 
@@ -188,6 +199,7 @@ final class Store: ObservableObject {
         refreshModels()
         refreshModelNames()
         Task { await refreshJira() }
+        syncPullRequests()
     }
 
     /// Applies the Settings sheet's engine values. Each one is stored as an
@@ -308,7 +320,10 @@ final class Store: ObservableObject {
             Task { @MainActor in self?.refreshLocal() }
         }
         Timer.scheduledTimer(withTimeInterval: 180, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.refreshJira() }
+            Task { @MainActor in
+                await self?.refreshJira()
+                self?.syncPullRequests()
+            }
             self?.refreshModelNames()
         }
     }
@@ -320,7 +335,13 @@ final class Store: ObservableObject {
     func refreshLocal() {
         let config = self.config
         let contextDir = self.contextDir
+        // the tickets whose worktrees are worth a look: the board, and
+        // settled tickets whose pull request is still open
+        let board = Set(visibleTickets.map(\.key))
+            .union(settledKeys.filter { pullRequests.status(for: $0)?.isOpen == true })
         Task.detached { [weak self] in
+            let newPullRequests = PullRequestsFile.load(from: config.stateDir)
+            let newUnpublished = Self.unpublishedKeys(in: newPullRequests, visible: board, config: config)
             let loaded = AgentsFile.load(from: config.stateDir)
             let reconciledEntries = loaded.entries.map { key, entry in
                 guard entry.mode == "test",
@@ -431,7 +452,10 @@ final class Store: ObservableObject {
                     || waitingVisible != self.waitingAgents
                     || inconclusiveVisible != self.inconclusiveAgents
                     || newScriptStatus != self.scriptStatus || newMedia != self.mediaAttachments
-                    || reconciledPending != self.pendingActions {
+                    || reconciledPending != self.pendingActions
+                    || newPullRequests != self.pullRequests || newUnpublished != self.unpublishedKeys {
+                    self.pullRequests = newPullRequests
+                    self.unpublishedKeys = newUnpublished
                     self.agentStates = fresh
                     self.needsReviewKeys = newReview
                     self.logTails = newTails
@@ -443,6 +467,11 @@ final class Store: ObservableObject {
                     self.scriptStatus = newScriptStatus
                     self.mediaAttachments = newMedia
                     self.pendingActions = reconciledPending
+                }
+                // every poll, not only on a change: tickets reach the board
+                // after the first snapshot of the pull requests does
+                if !self.pullRequests.entries.isEmpty {
+                    self.reviewPullRequests(checked: board)
                 }
             }
         }
@@ -710,7 +739,7 @@ final class Store: ObservableObject {
         defaults.set(try? JSONEncoder().encode(extraTickets), forKey: "extraTickets")
     }
 
-    private func persistSettled() {
+    func persistSettled() {
         defaults.set(Array(settledKeys).sorted(), forKey: "settledKeys")
         defaults.set(try? JSONEncoder().encode(settledTickets), forKey: "settledTickets")
         defaults.set(settledAt.mapValues(\.timeIntervalSince1970), forKey: "settledAt")
@@ -866,8 +895,13 @@ final class Store: ObservableObject {
             default: return .implementing
             }
         }
-        if failedAgents.contains(key) { return .failed }
-        if inconclusiveAgents.contains(key) { return .inconclusive }
+        // An open pull request means the work was published on purpose, so it
+        // outranks the verdict of an earlier test run. A run that broke for
+        // any other reason still shows as failed.
+        let published = pullRequestState(key)
+        let testRun = agentStates.entries[key]?.mode == "test"
+        if failedAgents.contains(key), !(published != nil && testRun) { return .failed }
+        if inconclusiveAgents.contains(key), published == nil { return .inconclusive }
         if waitingAgents.contains(key) { return .needsInput }
         if pausedAgents.contains(key) { return .paused }
         if activeAgents.contains(key) {
@@ -878,6 +912,7 @@ final class Store: ObservableObject {
             default: return .implementing
             }
         }
+        if let published { return published }
         // a successful test run is its own terminal-ish state, distinct from
         // the manual "done" checkbox and from "needs review"
         if agentStates.entries[key]?.testResult == "pass" { return .tested }
@@ -990,7 +1025,12 @@ final class Store: ObservableObject {
     /// stage they stopped in rather than a fixed position.
     func progress(for ticket: Ticket) -> CGFloat {
         let entry = agentStates.entries[ticket.key]
-        return TicketState.progress(for: state(for: ticket),
+        let state = state(for: ticket)
+        // a published ticket whose tests passed has the whole pipeline behind it
+        if entry?.testResult == "pass", state == .inReview || state == .prFeedback || state == .prFailing {
+            return 1
+        }
+        return TicketState.progress(for: state,
                                     mode: entry?.mode,
                                     phase: entry?.errorPhase)
     }
@@ -1171,7 +1211,7 @@ final class Store: ObservableObject {
         }
     }
 
-    private func beginAction(_ mode: String, for key: String, arguments: [String]) {
+    func beginAction(_ mode: String, for key: String, arguments: [String]) {
         pendingActions[key] = mode
         runScript(arguments, clearPendingOnFailure: key)
     }
@@ -1213,7 +1253,7 @@ final class Store: ObservableObject {
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
-    private func persistNew() {
+    func persistNew() {
         defaults.set(Array(newKeys).sorted(), forKey: "newTickets")
     }
 }

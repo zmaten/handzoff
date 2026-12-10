@@ -70,6 +70,12 @@ enum RaycastBridge {
         if working { result.append("pause") }
         if state == .paused { result.append("resume") }
         if state == .failed { result += ["retry", "open-log"] }
+        // publishing needs the review sheet, so it is not offered here
+        if let pullRequest = store.pullRequestStatus(ticket.key) {
+            if pullRequest.isOpen || pullRequest.allMerged { result.append("open-pr") }
+            if !working, pullRequest.hasFailingChecks { result.append("fix-checks") }
+            if !working, pullRequest.hasFeedback { result.append("address-review") }
+        }
         if store.path(.analysis, ticket.key) != nil { result += ["open-analysis", "copy-analysis"] }
         if store.path(.summary, ticket.key) != nil { result.append("open-summary") }
         if store.path(.testReport, ticket.key) != nil { result.append("open-test-report") }
@@ -121,6 +127,9 @@ enum RaycastBridge {
         case "resume": store.resumeAgent(ticket)
         case "retry": store.retryFailingPhase(ticket)
         case "open-log": store.openLog(ticket)
+        case "open-pr": store.openPullRequests(ticket)
+        case "fix-checks": store.fixFailingChecks(ticket)
+        case "address-review": store.addressReviewComments(ticket)
         case "open-analysis": store.openAnalysis(ticket)
         case "copy-analysis": store.copyAnalysisForJira(ticket)
         case "open-summary": store.openSummary(ticket)
