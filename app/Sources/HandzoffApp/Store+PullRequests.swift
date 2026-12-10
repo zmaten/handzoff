@@ -25,7 +25,10 @@ extension Store {
         guard !isAnalysisTicket(key), !activeAgents.contains(key), pendingActions[key] == nil,
               !publishingKeys.contains(key), !worktreeOptions(ticket).isEmpty else { return false }
         if pullRequestStatus(key)?.isOpen == true { return unpublishedKeys.contains(key) }
-        return needsReviewKeys.contains(key) || agentStates.entries[key]?.testResult == "pass"
+        // finished implementation work, whatever a later test run concluded:
+        // the pull request opens as a draft, and the sheet shows the verdict
+        return needsReviewKeys.contains(key) || agentStates.entries[key]?.testResult != nil
+            || path(.summary, key) != nil
     }
 
     /// Commits the open work, pushes the ticket branch and opens a pull

@@ -129,6 +129,13 @@ public struct AgentEntry: Decodable, Equatable {
     enum CodingKeys: String, CodingKey { case pid, exit, files, mode, paused, waiting, testResult, errorPhase, errorMessage }
 }
 
+/// `ps -o comm=` of an agent's recorded pid: opencode itself, or the zsh
+/// wrapper that runs before it (test stack start-up).
+public func isAgentProcess(_ comm: String) -> Bool {
+    let name = comm.lowercased()
+    return name.contains("opencode") || (name as NSString).lastPathComponent.trimmingCharacters(in: CharacterSet(charactersIn: "-")) == "zsh"
+}
+
 public struct AgentsFile: Equatable {
     public init() {}
     public init(entries: [String: AgentEntry]) { self.entries = entries }
@@ -145,6 +152,8 @@ public struct AgentsFile: Equatable {
     /// One `ps` invocation classifies every agent: liveness + failure.
     /// PIDs get recycled by macOS, so a bare kill(pid, 0) can report a long-dead
     /// agent as alive — hence the "is it really opencode?" check on the result.
+    /// While a test stack starts, the recorded pid is the engine's zsh wrapper
+    /// (opencode has not started yet), so a zsh process counts as well.
     public static func classify(entries: [String: AgentEntry]) -> (live: Set<String>, failed: Set<String>) {
         guard !entries.isEmpty else { return ([], []) }
         let process = Process()
@@ -161,7 +170,7 @@ public struct AgentsFile: Equatable {
                 let parts = line.split(separator: " ", maxSplits: 1)
                     .map { $0.trimmingCharacters(in: .whitespaces) }
                 if parts.count == 2, let pid = Int(parts[0]),
-                   parts[1].lowercased().contains("opencode") {
+                   isAgentProcess(parts[1]) {
                     alive.insert(pid)
                 }
             }

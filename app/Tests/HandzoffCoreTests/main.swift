@@ -870,6 +870,11 @@ func testPullRequests() {
     checkEqual(pr("web", 12, state: .merged).statusLine, "web #12: merged", "merged status line")
     checkEqual(pr("web", 12).statusLine, "web #12: open", "plain open status line")
 
+    // the engine's zsh wrapper holds the pid while a test stack starts
+    check(isAgentProcess("/Users/x/.opencode/bin/opencode"), "opencode is an agent")
+    check(isAgentProcess("/bin/zsh") && isAgentProcess("zsh") && isAgentProcess("-zsh"), "the zsh wrapper is an agent")
+    check(!isAgentProcess("/usr/bin/python3"), "a recycled pid is not")
+
     // local files that are handzoff's own never count as unpublished work
     check(Git.isOwnFile(statusLine: "?? ABC-1/", key: "ABC-1"), "context folder")
     check(Git.isOwnFile(statusLine: "?? ABC-1-summary.md", key: "ABC-1"), "generated file")
