@@ -83,7 +83,8 @@ fi
 # a first install has no model provider yet: connect one while we have a terminal
 if (( first_install )) && have opencode && [[ -t 0 && "${HANDZOFF_INSTALL_DEPS:-}" != (no|0) ]]; then
   echo "OpenCode needs a model provider. For Claude pick \"Claude Agent\" (uses your"
-  echo "Claude Code login) or \"Anthropic\" (API key); see \"Use Claude\" in README.md."
+  echo "Claude Code login) or \"Anthropic\" (API key); for OpenAI pick \"OpenAI\""
+  echo "(ChatGPT sign-in or API key). See \"Connect a model\" in README.md."
   if ask "Connect a provider now (opencode auth login)?"; then
     opencode auth login || echo "note: run 'opencode auth login' later"
   fi
