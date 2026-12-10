@@ -42,9 +42,13 @@ It has three parts:
 ## Requirements
 
 - macOS 13 or later, with the Xcode Command Line Tools (`xcode-select --install`)
-- [OpenCode](https://opencode.ai) signed in to at least one model provider
+- [OpenCode](https://opencode.ai) connected to at least one model provider —
+  see [Use Claude](#use-claude)
 - [jarkdown](https://pypi.org/project/jarkdown/) (`pipx install jarkdown`) — exports a ticket to markdown
 - `jq` (`brew install jq`); `git`, `curl` and `sqlite3` ship with macOS
+
+`./install.sh` offers to install OpenCode, jq and jarkdown when they are
+missing, so you can skip those three.
 - Optional: `pandoc`, to copy an analysis brief into Jira with its formatting
 - A Jira Cloud site and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens)
 
@@ -55,9 +59,18 @@ git clone https://github.com/zmaten/handzoff.git && cd handzoff
 ./install.sh
 ```
 
-The installer links `handzoff` (and the short alias `hz`) into `~/.local/bin`,
-builds `Handzoff.app` into `~/Applications`, adds it to your login items and
-starts it. On a first install it also creates two files for you to fill in:
+The installer:
+
+- asks to install anything missing: OpenCode (its official installer, into
+  `~/.opencode/bin`), jq (Homebrew) and jarkdown (pipx);
+- on a first install, asks to connect OpenCode to a model provider
+  (`opencode auth login`, see [Use Claude](#use-claude));
+- links `handzoff` (and the short alias `hz`) into `~/.local/bin`;
+- builds `Handzoff.app` into `~/Applications`, adds it to your login items and
+  starts it.
+
+`HANDZOFF_INSTALL_DEPS=yes` answers every install question with yes, `=no`
+skips them. On a first install it also creates two files for you to fill in:
 
 1. `~/.config/handzoff/credentials.env` — your Jira domain, email and API token.
 2. `~/.config/handzoff/config.env` — set `WORKSPACE_ROOT` (the folder your
@@ -76,6 +89,64 @@ handzoff check
 
 Run `./install.sh` again to update after a `git pull`. It never overwrites
 your config or data. `HANDZOFF_NO_APP=1 ./install.sh` installs only the CLI.
+
+## Use Claude
+
+Agents run through OpenCode, so Claude reaches them through an OpenCode
+provider. Pick one of these:
+
+| You have | Provider | Model IDs |
+|---|---|---|
+| A Claude plan (Pro, Max, Team) | Claude Agent — runs Claude Code under OpenCode | `claude-agent/sonnet`, `claude-agent/opus` |
+| An Anthropic Console API key | Anthropic | `anthropic/<model>` |
+| GitHub Copilot, Amazon Bedrock, Google Vertex or OpenRouter | that provider | for example `github-copilot/claude-sonnet-5.5` |
+
+### With a Claude plan (Claude Agent)
+
+1. Install Claude Code 2.1.248 or later and sign in:
+
+   ```sh
+   curl -fsSL https://claude.ai/install.sh | bash
+   claude auth login
+   ```
+
+2. Connect it to OpenCode:
+
+   ```sh
+   opencode auth login "Claude Agent"
+   ```
+
+   (Or run `opencode auth login` and pick **Claude Agent** from the list.)
+
+3. Check that the models show up:
+
+   ```sh
+   opencode models | grep claude-agent
+   ```
+
+Effort levels are model variants: `claude-agent/opus#high`. If OpenCode says
+Claude Code is not installed, set `OPENCODE_CLAUDE_PATH` to the `claude`
+binary; if it is too old, run `claude update`.
+
+### With an API key
+
+Create a key in the [Anthropic Console](https://console.anthropic.com), run
+`opencode auth login`, pick **Anthropic** and paste the key. Check with
+`opencode models | grep anthropic/`.
+
+### Choose the model
+
+Pick the model in the panel footer's model picker. It saves your choice as
+`AGENT_MODEL` in `~/.config/handzoff/credentials.env`, and new runs use it.
+You can also set it there by hand:
+
+```sh
+AGENT_MODEL="claude-agent/sonnet"
+```
+
+The picker lists what `opencode models` lists. A provider you added only in
+the OpenCode desktop app may be missing there; declare it in
+`~/.config/opencode/opencode.jsonc` instead.
 
 ## Use
 

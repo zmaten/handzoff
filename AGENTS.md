@@ -22,6 +22,11 @@ confirm the running process started after the build, for example
 `ps -o lstart= -p $(pgrep -f Applications/Handzoff.app/Contents/MacOS/Handzoff)`.
 A `swift build` alone leaves the old app running.
 
+**Branches:** start all new functionality on its own branch off `main` —
+`feat/<topic>` for features, `fix/<topic>` for bug fixes — and merge it back
+into `main` once it is done and `./test.sh` passes. Never commit new
+functionality straight to `main`.
+
 | Data | Location (override) |
 |---|---|
 | Config | `~/.config/handzoff/config.env` (`HANDZOFF_CONFIG`) |
