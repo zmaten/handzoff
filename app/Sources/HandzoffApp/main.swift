@@ -206,14 +206,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// controls.
     private func writeSnapshot() {
         guard let source = snapshotSource else { return }
-        let hosting = NSHostingView(rootView: source)
+        // the panel opacity setting (screenshots.sh passes -panelOpacity) over
+        // a transparent backdrop; frame.swift draws the glass behind it
+        let hosting = NSHostingView(rootView: source.modifier(PanelBackdrop()))
         let height = min(max(hosting.fittingSize.height, 300), 2400)
-        // the panel is clear over the desktop; give the snapshot a plain dark
-        // backdrop so the rows preview the way they read on the glass
         let container = NSView(frame: NSRect(x: 0, y: 0, width: 480, height: height))
         container.appearance = NSAppearance(named: .darkAqua)
         container.wantsLayer = true
-        container.layer?.backgroundColor = NSColor(white: 0.17, alpha: 1).cgColor
+        container.layer?.backgroundColor = NSColor.clear.cgColor
         hosting.frame = container.bounds
         container.addSubview(hosting)
         let window = NSWindow(contentRect: container.frame,
