@@ -203,6 +203,17 @@ struct SummarySheetView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                // collapsed, not removed, until a pull request exists
+                Button("Open pull request") {
+                    store.openPullRequests(ticket)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .fixedSize()
+                .frame(width: hasPullRequest ? nil : 0)
+                .clipped()
+                .opacity(hasPullRequest ? 1 : 0)
+                .disabled(!hasPullRequest)
                 Spacer()
                 Text("\(ticket.status)")
                     .font(.caption2)
@@ -224,6 +235,7 @@ struct SummarySheetView: View {
     }
 
     private var status: PullRequestStatus? { store.pullRequestStatus(ticket.key) }
+    private var hasPullRequest: Bool { status.map { $0.isOpen || $0.allMerged } ?? false }
     private var publishing: Bool { store.publishingKeys.contains(ticket.key) }
     private var agentBusy: Bool {
         store.activeAgents.contains(ticket.key) || store.pendingActions[ticket.key] != nil

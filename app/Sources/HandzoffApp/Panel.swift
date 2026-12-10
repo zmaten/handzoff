@@ -1328,7 +1328,6 @@ struct TicketRow: View {
                 .action("Implementation summary", enabled: hasSummary, onOpenSummary),
                 .action("Test report", enabled: hasTestReport, onOpenTestReport),
                 .action("Agent log", onOpenLog),
-                .action("Pull request in the browser", enabled: showsPullRequest, onOpenPullRequest),
                 .divider,
                 .action("Worktree in VS Code", enabled: hasWorktree, onOpenWorktree),
                 .action("Worktree in Finder", enabled: hasWorktree, onRevealWorktree),
@@ -1340,6 +1339,7 @@ struct TicketRow: View {
                 .action("View transcript", onViewTranscript),
             ]),
             .action("Open in Jira", symbol: "arrow.up.right.square", onJira),
+            .action(pullRequestMenuTitle, symbol: "arrow.triangle.pull", enabled: showsPullRequest, onOpenPullRequest),
             .action("Copy analysis for Jira", symbol: "doc.on.doc", enabled: hasAnalysis, onCopyForJira),
             .divider,
             .action(settled ? "Unsettle" : "Settle",
@@ -1395,6 +1395,13 @@ struct TicketRow: View {
     private var showsPullRequest: Bool {
         guard let pullRequest else { return false }
         return pullRequest.isOpen || pullRequest.allMerged
+    }
+    /// "Open pull request #12", or "Open pull requests #7, #12" for a
+    /// ticket spanning repositories (each opens in its own tab).
+    private var pullRequestMenuTitle: String {
+        guard let pullRequest, showsPullRequest else { return "Open pull request" }
+        let count = pullRequest.isOpen ? pullRequest.open.count : pullRequest.merged.count
+        return (count > 1 ? "Open pull requests " : "Open pull request ") + pullRequest.reference
     }
     private var pullRequestColor: Color {
         guard let pullRequest, pullRequest.isOpen else { return .secondary }
