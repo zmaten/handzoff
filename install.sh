@@ -8,8 +8,13 @@
 # There is deliberately no LaunchAgent: agents start on demand from the app,
 # Raycast or the CLI.
 #
+#   - offers to install what is missing (OpenCode, jq, jarkdown) and to connect
+#     OpenCode to a model provider on a first install
+#
 # Env overrides: HANDZOFF_DEST (default ~/Applications), HANDZOFF_BIN (default
-# ~/.local/bin), HANDZOFF_NO_APP=1 to install only the CLI.
+# ~/.local/bin), HANDZOFF_NO_APP=1 to install only the CLI,
+# HANDZOFF_INSTALL_DEPS=yes|no to answer the install questions without asking
+# (without a terminal the answer is no).
 set -euo pipefail
 ROOT="${0:A:h}"
 BIN="${HANDZOFF_BIN:-$HOME/.local/bin}"
@@ -19,6 +24,43 @@ DATA_DIR="$HOME/.local/share/handzoff"
 
 echo "== Handzoff install from $ROOT"
 
+# the same places the engine looks in (OpenCode's installer uses ~/.opencode/bin)
+export PATH="$HOME/.opencode/bin:$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+have() { command -v "$1" >/dev/null 2>&1 }
+ask() { # $1=question; default yes
+  case "${HANDZOFF_INSTALL_DEPS:-}" in yes|1) return 0 ;; no|0) return 1 ;; esac
+  [[ -t 0 ]] || return 1
+  local reply
+  read -r "reply?$1 [Y/n] "
+  [[ -z "$reply" || "$reply" == [yY]* ]]
+}
+
+if [[ "${HANDZOFF_NO_APP:-0}" != "1" ]] && ! xcode-select -p >/dev/null 2>&1; then
+  echo "The Xcode Command Line Tools are needed to build the app; opening their installer."
+  xcode-select --install 2>/dev/null || true
+  echo "Run ./install.sh again when that installer has finished."
+  exit 1
+fi
+
+typeset -a missing
+if ! have opencode; then
+  echo "OpenCode runs the agents and is not installed."
+  if ask "Install OpenCode now (curl -fsSL https://opencode.ai/v2/install | bash)?"; then
+    curl -fsSL https://opencode.ai/v2/install | bash || echo "warning: the OpenCode installer failed"
+  fi
+  have opencode || missing+=("opencode   curl -fsSL https://opencode.ai/v2/install | bash")
+fi
+if ! have jq; then
+  if have brew && ask "jq is not installed. Install it with Homebrew?"; then brew install jq || true; fi
+  have jq || missing+=("jq         brew install jq")
+fi
+if ! have jarkdown; then
+  if { have pipx || have brew; } && ask "jarkdown (exports Jira tickets) is not installed. Install it with pipx?"; then
+    { have pipx || brew install pipx; } && pipx install jarkdown || true
+  fi
+  have jarkdown || missing+=("jarkdown   pipx install jarkdown")
+fi
+
 mkdir -p "$BIN"
 for name in handzoff hz; do
   ln -sfn "$ROOT/engine/bin/handzoff" "$BIN/$name"
@@ -27,13 +69,30 @@ done
 case ":$PATH:" in *":$BIN:"*) ;; *) echo "note: $BIN is not on your PATH" ;; esac
 
 mkdir -p "$CONFIG_DIR" "$DATA_DIR/state"
+first_install=0
 if [[ ! -f "$CONFIG_DIR/config.env" ]]; then
+  first_install=1
   cp "$ROOT/engine/config.env.example" "$CONFIG_DIR/config.env"
   echo "created $CONFIG_DIR/config.env — set REPO_MAP and WORKSPACE_ROOT in it"
   if [[ ! -f "$CONFIG_DIR/credentials.env" ]]; then
     (umask 077; printf 'JIRA_DOMAIN=your-company.atlassian.net\nJIRA_EMAIL=\nJIRA_API_TOKEN=\n' >"$CONFIG_DIR/credentials.env")
     echo "created $CONFIG_DIR/credentials.env — fill in your Jira login, then run: handzoff check"
   fi
+fi
+
+# a first install has no model provider yet: connect one while we have a terminal
+if (( first_install )) && have opencode && [[ -t 0 && "${HANDZOFF_INSTALL_DEPS:-}" != (no|0) ]]; then
+  echo "OpenCode needs a model provider. For Claude pick \"Claude Agent\" (uses your"
+  echo "Claude Code login) or \"Anthropic\" (API key); for OpenAI pick \"OpenAI\""
+  echo "(ChatGPT sign-in or API key). See \"Connect a model\" in README.md."
+  if ask "Connect a provider now (opencode auth login)?"; then
+    opencode auth login || echo "note: run 'opencode auth login' later"
+  fi
+fi
+
+if (( ${#missing} )); then
+  echo "warning: still missing — agents cannot run until these are installed:"
+  printf '  %s\n' "${missing[@]}"
 fi
 
 if [[ "${HANDZOFF_NO_APP:-0}" == "1" ]]; then echo "== done (CLI only)"; exit 0; fi
