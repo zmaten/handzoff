@@ -44,6 +44,11 @@ extension Store {
         activeAgents = calm ? [] : ["API-240", "WEB-417", "API-236"]
         inconclusiveAgents = []
         newKeys = ["WEB-420"]
+        pullRequests = PullRequestsFile(entries: [
+            "WEB-389": [PullRequest(repo: "web", number: 214, checks: .pass, review: .reviewRequired)],
+            "API-244": [PullRequest(repo: "api", number: 98, review: .changesRequested, threads: 2)],
+        ])
+        unpublishedKeys = []
 
         let archived = [
             Ticket(key: "WEB-377", summary: "Broken avatar upload on Safari", status: "Done", statusCategory: "Done"),

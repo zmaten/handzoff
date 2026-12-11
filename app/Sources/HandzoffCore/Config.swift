@@ -85,6 +85,8 @@ public struct Config: Sendable {
     public var agentPrompt = ""
     public var analyzePrompt = ""
     public var testPrompt = ""
+    /// New pull requests open as drafts (`PR_DRAFT`, on unless set to 0).
+    public var pullRequestDraft = true
     /// Path to the credentials .env (AGENT_MODEL is persisted there).
     public var credsFile = ""
     /// What `config.env` alone says for each overridable setting — the value
@@ -130,6 +132,7 @@ public struct Config: Sendable {
         c.token = values["JIRA_API_TOKEN"] ?? ""
         c.jql = values["UI_JQL"] ?? values["JQL"] ?? ""
         c.agentModel = values["AGENT_MODEL"] ?? ""
+        c.pullRequestDraft = values["PR_DRAFT"] != "0"
 
         let configText = (try? String(contentsOfFile: configPath, encoding: .utf8)) ?? ""
         var base: [EngineOverride: String] = [

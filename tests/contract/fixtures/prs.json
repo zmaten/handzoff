@@ -1,0 +1,100 @@
+{
+  "ABC-ANSWERED": [
+    {
+      "answered": true,
+      "base": "main",
+      "branch": "feat/x",
+      "checks": "pass",
+      "draft": false,
+      "feedbackAt": "2026-01-03T00:00:00Z",
+      "head": "0123abc",
+      "mergeable": "mergeable",
+      "number": 9,
+      "repo": "api",
+      "review": "changes_requested",
+      "state": "open",
+      "threads": 2,
+      "title": "fix: ABC-1 \"quoted\" title",
+      "updatedAt": "2026-01-02T03:04:05Z",
+      "url": "https://github.com/acme/repo/pull/9"
+    }
+  ],
+  "ABC-PASS": [
+    {
+      "answered": false,
+      "base": "main",
+      "branch": "feat/x",
+      "checks": "pass",
+      "draft": false,
+      "feedbackAt": "",
+      "head": "0123abc",
+      "mergeable": "mergeable",
+      "number": 7,
+      "repo": "web",
+      "review": "approved",
+      "state": "open",
+      "threads": 0,
+      "title": "fix: ABC-1 \"quoted\" title",
+      "updatedAt": "2026-01-02T03:04:05Z",
+      "url": "https://github.com/acme/repo/pull/7"
+    },
+    {
+      "answered": false,
+      "base": "main",
+      "branch": "feat/x",
+      "checks": "none",
+      "draft": false,
+      "feedbackAt": "",
+      "head": "0123abc",
+      "mergeable": "unknown",
+      "number": 4,
+      "repo": "api",
+      "review": "none",
+      "state": "merged",
+      "threads": 0,
+      "title": "fix: ABC-1 \"quoted\" title",
+      "updatedAt": "2026-01-02T03:04:05Z",
+      "url": "https://github.com/acme/repo/pull/4"
+    }
+  ],
+  "ABC-PAUSED": [
+    {
+      "answered": false,
+      "base": "main",
+      "branch": "feat/x",
+      "checks": "pending",
+      "draft": false,
+      "feedbackAt": "",
+      "head": "0123abc",
+      "mergeable": "mergeable",
+      "number": 5,
+      "repo": "api",
+      "review": "review_required",
+      "state": "open",
+      "threads": 0,
+      "title": "fix: ABC-1 \"quoted\" title",
+      "updatedAt": "2026-01-02T03:04:05Z",
+      "url": "https://github.com/acme/repo/pull/5"
+    }
+  ],
+  "ABC-RUN": [
+    {
+      "answered": false,
+      "base": "main",
+      "branch": "feat/x",
+      "checks": "fail",
+      "draft": true,
+      "feedbackAt": "2026-01-03T00:00:00Z",
+      "head": "0123abc",
+      "mergeable": "conflicting",
+      "number": 8,
+      "repo": "web",
+      "review": "changes_requested",
+      "state": "open",
+      "threads": 2,
+      "title": "fix: ABC-1 \"quoted\" title",
+      "updatedAt": "2026-01-02T03:04:05Z",
+      "url": "https://github.com/acme/repo/pull/8"
+    }
+  ]
+}

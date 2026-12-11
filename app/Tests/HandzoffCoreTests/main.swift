@@ -92,12 +92,15 @@ func testTicketState() {
     let tones = TicketState.allCases.map(\.tone)
     checkEqual(tones.count, TicketState.allCases.count, "every state has a tone")
     checkEqual(Set(tones), Set(StateTone.allCases), "every tone is used")
-    checkEqual(tones.filter { $0 == .error }.count, 1, "one error tone state")
+    checkEqual(tones.filter { $0 == .error }.count, 2, "two error tone states")
     checkEqual(tones.filter { $0 == .warning }.count, 1, "one warning tone state")
-    checkEqual(tones.filter { $0 == .attention }.count, 4, "four attention states")
+    checkEqual(tones.filter { $0 == .attention }.count, 5, "five attention states")
     checkEqual(tones.filter { $0 == .running }.count, 3, "three running states")
     checkEqual(tones.filter { $0 == .queued }.count, 2, "two queued states")
-    checkEqual(tones.filter { $0 == .complete }.count, 2, "two complete states")
+    checkEqual(tones.filter { $0 == .complete }.count, 3, "three complete states")
+    checkEqual(TicketState.prFailing.tone, .error, "failing checks are an error")
+    checkEqual(TicketState.prFeedback.tone, .attention, "review feedback is attention")
+    checkEqual(TicketState.inReview.tone, .complete, "an open pull request waits on others")
 
     // queued means nothing has started, so it can never sit past the origin —
     // a grey row on the board always has an empty pipeline
@@ -118,8 +121,9 @@ func testTicketState() {
 
     // exact board order inside a group
     let board = TicketState.allCases.sorted { $0.displayRank < $1.displayRank }
-    checkEqual(board, [.failed, .inconclusive, .needsInput, .needsReview, .analyzed, .paused,
-                       .tested, .testing, .implementing, .analyzing, .new, .idle, .settled],
+    checkEqual(board, [.failed, .prFailing, .inconclusive, .needsInput, .prFeedback, .needsReview,
+                       .analyzed, .paused, .inReview, .tested, .testing, .implementing, .analyzing,
+                       .new, .idle, .settled],
                "board order: needs-you block, then the pipeline backwards")
 
     // the progress line reports pipeline position, monotonically
@@ -255,6 +259,7 @@ testTicketArtifacts()
 testOpenCodeModels()
 testContractFixtures()
 testSVGPath()
+testPullRequests()
 
 print("== \(T.passed) passed, \(T.failures) failed ==")
 exit(T.failures == 0 ? 0 : 1)
@@ -584,6 +589,39 @@ func testContractFixtures() {
     checkEqual(question?.allowsMultiple, false, "single choice")
     checkEqual(question?.allowsCustom, true, "custom answer allowed")
 
+    // prs.json: every state the engine's parser produces
+    let prs = PullRequestsFile.load(from: dir)
+    checkEqual(prs.entries.count, 4, "tickets with pull requests decode")
+    let answered = prs.status(for: "ABC-ANSWERED")
+    checkEqual(answered?.open.first?.answered, true, "a push after the review answers it")
+    checkEqual(answered?.need, nil, "answered feedback asks nothing more of you")
+    checkEqual(answered?.ticketState, .inReview, "answered: back to waiting on the reviewer")
+    checkEqual(answered?.summary, "Waiting for another look on #9", "answered summary")
+    check(prs.entries["ABC-ANALYZED"] == nil, "a branch without a pull request has no record")
+    check(prs.entries["ABC-FORGOTTEN"] == nil, "a removed record is gone")
+    let ready = prs.status(for: "ABC-PASS")
+    checkEqual(ready?.open.map(\.number), [7], "the open pull request wins over a closed one on the branch")
+    checkEqual(ready?.merged.map(\.number), [4], "a fork's pull request is ignored; the merged one is kept")
+    checkEqual(ready?.open.first?.title, #"fix: ABC-1 "quoted" title"#, "title survives escaping")
+    checkEqual(ready?.open.first.map { [$0.base, $0.head] }, ["main", "0123abc"], "base branch and head commit")
+    check(prs.entries.values.joined().contains { !$0.feedbackAt.isEmpty }, "feedback time decodes")
+    checkEqual(ready?.need, .readyToMerge, "approved with passing checks is ready to merge")
+    checkEqual(ready?.ticketState, .prFeedback, "ready to merge is your move")
+    let blocked = prs.status(for: "ABC-RUN")
+    checkEqual(blocked?.open.first?.draft, true, "draft flag")
+    checkEqual(blocked?.open.first?.checks, .fail, "failing checks")
+    checkEqual(blocked?.open.first?.review, .changesRequested, "changes requested")
+    checkEqual(blocked?.open.first?.mergeable, .conflicting, "conflict")
+    checkEqual(blocked?.unresolvedThreads, 2, "unresolved threads counted, resolved ones not")
+    checkEqual(blocked?.open.first?.answered, false, "a thread newer than the last push is unanswered")
+    check(blocked?.hasFeedback == true, "unanswered feedback")
+    checkEqual(blocked?.need, .failingChecks, "failing checks are reported first")
+    checkEqual(blocked?.ticketState, .prFailing, "failing checks block the row")
+    let waiting = prs.status(for: "ABC-PAUSED")
+    checkEqual(waiting?.open.first?.checks, .pending, "pending checks")
+    checkEqual(waiting?.need, nil, "a pull request waiting for review asks nothing of you")
+    checkEqual(waiting?.ticketState, .inReview, "waiting on others")
+
     // script-status.json
     let statusData = FileManager.default.contents(atPath: dir + "/script-status.json") ?? Data()
     let status = try? JSONDecoder().decode(ScriptStatus.self, from: statusData)
@@ -778,4 +816,107 @@ func testOpenCodeModels() {
     checkEqual(OpenCodeModels.parse(Data(#"{"models":[{"id":"acme/a","name":"A"},{"id":"acme/b"}]}"#.utf8)),
                ["acme/a", "acme/b"], "JSON document")
     check(OpenCodeModels.parse(Data()).isEmpty, "empty output")
+}
+
+// ---- Pull requests ----
+func testPullRequests() {
+    func pr(_ repo: String = "web", _ number: Int = 1, state: PullRequest.State = .open, draft: Bool = false,
+            checks: PullRequest.Checks = .none, review: PullRequest.Review = .none,
+            mergeable: PullRequest.Mergeable = .mergeable, threads: Int = 0,
+            answered: Bool = false) -> PullRequest {
+        PullRequest(repo: repo, number: number, state: state, draft: draft, checks: checks,
+                    review: review, mergeable: mergeable, threads: threads, answered: answered)
+    }
+    func status(_ prs: PullRequest...) -> PullRequestStatus { PullRequestStatus(prs) }
+
+    // what the row says, worst news first
+    checkEqual(status(pr(draft: true)).summary, "Draft #1, mark it ready when you are", "draft")
+    checkEqual(status(pr(checks: .pending)).summary, "Checks running on #1", "pending checks")
+    checkEqual(status(pr(review: .reviewRequired)).summary, "Waiting for review on #1", "waiting")
+    checkEqual(status(pr(checks: .fail, review: .changesRequested, threads: 3)).need, .failingChecks,
+               "failing checks outrank feedback")
+    checkEqual(status(pr(review: .changesRequested, mergeable: .conflicting)).need, .conflicts,
+               "a conflict outranks requested changes")
+    checkEqual(status(pr(review: .changesRequested, threads: 2)).need, .changesRequested, "changes requested")
+    checkEqual(status(pr(threads: 1)).summary, "1 unresolved comment on #1", "one comment, singular")
+    checkEqual(status(pr(threads: 2)).need, .comments(2), "open threads alone are feedback")
+    let pushed = status(pr(review: .changesRequested, threads: 2, answered: true))
+    check(pushed.need == nil && !pushed.hasFeedback, "feedback you already answered is the reviewer's move")
+    checkEqual(status(pr("web", 1, threads: 1, answered: true), pr("api", 2, threads: 3)).need, .comments(3),
+               "only unanswered threads are counted")
+    checkEqual(status(pr(checks: .pass, review: .approved)).need, .readyToMerge, "approved and green")
+    checkEqual(status(pr(draft: true, checks: .pass, review: .approved)).need, nil, "a draft is never ready to merge")
+    checkEqual(status(pr(checks: .pending, review: .approved)).need, nil, "not ready while checks run")
+
+    // several repositories: the ticket is as blocked as its worst pull request
+    let two = status(pr("web", 12, checks: .pass, review: .approved), pr("api", 7, checks: .fail))
+    checkEqual(two.need, .failingChecks, "one failing pull request blocks the ticket")
+    checkEqual(two.reference, "#7, #12", "references sorted by repository")
+    checkEqual(two.summary, "Checks failing on #7", "the line names the failing pull request only")
+    checkEqual(two.ticketState, .prFailing, "blocked row")
+    check(two.hasFailingChecks && !two.hasFeedback, "failing checks are not review feedback")
+
+    // merged and closed
+    let half = status(pr("web", 12, state: .merged), pr("api", 7))
+    check(half.isOpen && !half.allMerged, "one open pull request keeps the ticket in review")
+    checkEqual(half.ticketState, .inReview, "still in review")
+    let done = status(pr("web", 12, state: .merged), pr("api", 7, state: .merged))
+    check(done.allMerged && done.ticketState == nil, "all merged: no pull request state, the ticket settles")
+    checkEqual(done.summary, "Merged #7, #12", "merged summary")
+    let abandoned = status(pr(state: .closed))
+    check(!abandoned.allMerged && !abandoned.isOpen, "a closed pull request neither settles nor blocks")
+    let partly = status(pr("web", 12, state: .merged), pr("api", 7, state: .closed))
+    check(!partly.allMerged, "merged next to closed: one repository was not delivered, no settling")
+    check(partly.hasLink && !abandoned.hasLink, "a merged pull request can still be opened")
+    check(PullRequestsFile().status(for: "ABC-1") == nil, "no record, no status")
+
+    // what the app remembers announcing: a second reviewer is news, a check run is not
+    let asked = PullRequest(repo: "web", number: 1, review: .changesRequested, feedbackAt: "2026-01-01T00:00:00Z")
+    let askedAgain = PullRequest(repo: "web", number: 1, review: .changesRequested, feedbackAt: "2026-01-02T00:00:00Z")
+    let askedGreen = PullRequest(repo: "web", number: 1, checks: .pass, review: .changesRequested,
+                                 feedbackAt: "2026-01-01T00:00:00Z")
+    checkEqual(status(asked).mark, "changesRequested@2026-01-01T00:00:00Z", "mark names the feedback")
+    check(status(asked).mark != status(askedAgain).mark, "newer feedback of the same kind changes the mark")
+    checkEqual(status(asked).mark, status(askedGreen).mark, "checks finishing leave the mark alone")
+    checkEqual(status(pr(state: .merged)).mark, "merged", "merged mark")
+    checkEqual(status(pr(review: .reviewRequired)).mark, "", "nothing asked, empty mark")
+
+    // what a worktree's commits are compared with to find unpublished work
+    let openPR = PullRequest(repo: "web", number: 1, branch: "feat/x", head: "abc123")
+    let mergedPR = PullRequest(repo: "web", number: 1, state: .merged, branch: "feat/x", head: "abc123")
+    let closedPR = PullRequest(repo: "web", number: 1, state: .closed, branch: "feat/x")
+    checkEqual(Git.publishedRevision(of: openPR, base: "main"), "origin/feat/x", "open: the pushed branch")
+    checkEqual(Git.publishedRevision(of: mergedPR, base: "main"), "abc123", "merged: the commit it merged at")
+    checkEqual(Git.publishedRevision(of: closedPR, base: "main"), "origin/main", "closed: the base branch")
+    checkEqual(Git.publishedRevision(of: nil, base: "main"), "origin/main", "no pull request: the base branch")
+    checkEqual(Git.publishedRevision(of: nil, base: ""), "", "no base known: uncommitted work only")
+
+    checkEqual(pr("web", 12, draft: true, checks: .fail, review: .changesRequested, threads: 2).statusLine,
+               "web #12: draft, checks failing, changes requested, 2 unresolved comments", "status line")
+    checkEqual(pr("web", 12, state: .merged).statusLine, "web #12: merged", "merged status line")
+    checkEqual(pr("web", 12).statusLine, "web #12: open", "plain open status line")
+
+    // the engine's zsh wrapper holds the pid while a test stack starts
+    check(isAgentProcess("/Users/x/.opencode/bin/opencode"), "opencode is an agent")
+    check(isAgentProcess("/bin/zsh", arguments: "zsh /Users/x/.local/bin/handzoff test ABC-1", key: "ABC-1")
+          && isAgentProcess("-zsh", arguments: "/bin/zsh /x/handzoff test ABC-1", key: "ABC-1"),
+          "the zsh wrapper of the ticket is its agent")
+    check(!isAgentProcess("/bin/zsh") && !isAgentProcess("-zsh", arguments: "-zsh", key: "ABC-1"),
+          "a shell that inherited the pid is not")
+    check(!isAgentProcess("zsh", arguments: "zsh /x/handzoff test ABC-12", key: "ABC-1"),
+          "nor the wrapper of another ticket")
+    check(!isAgentProcess("/usr/bin/python3"), "a recycled pid is not")
+
+    // local files that are handzoff's own never count as unpublished work
+    check(Git.isOwnFile(statusLine: "?? ABC-1/", key: "ABC-1"), "context folder")
+    check(Git.isOwnFile(statusLine: "?? ABC-1-summary.md", key: "ABC-1"), "generated file")
+    check(Git.isOwnFile(statusLine: "?? .agent.log", key: "ABC-1"), "agent log")
+    check(Git.isOwnFile(statusLine: "?? opencode.json", key: "ABC-1"), "untracked opencode.json")
+    check(!Git.isOwnFile(statusLine: " M opencode.json", key: "ABC-1"), "a tracked opencode.json is the repo's")
+    check(!Git.isOwnFile(statusLine: "?? src/new.ts", key: "ABC-1"), "a new source file is work")
+    check(!Git.isOwnFile(statusLine: "?? ABC-10-summary.md", key: "ABC-1"), "another ticket's file is not ours")
+
+    // the pipeline meter: a pull request closes the implement phase
+    checkEqual(PhaseSegments(progress: TicketState.progress(for: .inReview)), PhaseSegments(done: 2, active: nil),
+               "in review: two phases done")
 }

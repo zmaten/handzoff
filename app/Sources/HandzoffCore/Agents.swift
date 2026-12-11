@@ -23,6 +23,12 @@ public enum TicketState: Int, CaseIterable {
     case new = 10
     case tested = 11
     case idle = 12
+    /// A pull request is open and waiting on someone else: checks or reviewers.
+    case inReview = 13
+    /// A reviewer asked for changes, left a comment, or approved: your move.
+    case prFeedback = 14
+    /// Checks fail or the branch conflicts with its base.
+    case prFailing = 15
 
     public var label: String {
         switch self {
@@ -39,6 +45,9 @@ public enum TicketState: Int, CaseIterable {
         case .analyzed: return "analyzed"
         case .tested: return "tested"
         case .idle: return "queued"
+        case .inReview: return "in review"
+        case .prFeedback: return "pull request needs you"
+        case .prFailing: return "pull request blocked"
         }
     }
 }
@@ -120,6 +129,17 @@ public struct AgentEntry: Decodable, Equatable {
     enum CodingKeys: String, CodingKey { case pid, exit, files, mode, paused, waiting, testResult, errorPhase, errorMessage }
 }
 
+/// Whether the process behind an agent's recorded pid is that agent:
+/// opencode itself (`comm`), or the engine's zsh wrapper that holds the pid
+/// while a test stack starts. A recycled pid can land on any shell, so the
+/// wrapper must also name the ticket among its arguments (`handzoff test KEY`).
+public func isAgentProcess(_ comm: String, arguments: String = "", key: String = "") -> Bool {
+    let name = comm.lowercased()
+    if name.contains("opencode") { return true }
+    let shell = (name as NSString).lastPathComponent.trimmingCharacters(in: CharacterSet(charactersIn: "-")) == "zsh"
+    return shell && !key.isEmpty && arguments.split(separator: " ").contains { $0 == key }
+}
+
 public struct AgentsFile: Equatable {
     public init() {}
     public init(entries: [String: AgentEntry]) { self.entries = entries }
@@ -136,25 +156,26 @@ public struct AgentsFile: Equatable {
     /// One `ps` invocation classifies every agent: liveness + failure.
     /// PIDs get recycled by macOS, so a bare kill(pid, 0) can report a long-dead
     /// agent as alive — hence the "is it really opencode?" check on the result.
+    /// While a test stack starts, the recorded pid is the engine's zsh wrapper
+    /// (opencode has not started yet); a second `ps` reads the arguments of
+    /// such shells, which must name the ticket.
     public static func classify(entries: [String: AgentEntry]) -> (live: Set<String>, failed: Set<String>) {
         guard !entries.isEmpty else { return ([], []) }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/ps")
-        process.arguments = ["-o", "pid=,comm=", "-p", entries.values.map { "\($0.pid)" }.joined(separator: ",")]
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
         var alive: Set<Int> = []
-        if (try? process.run()) != nil {
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            for line in (String(data: data, encoding: .utf8) ?? "").split(separator: "\n") {
-                let parts = line.split(separator: " ", maxSplits: 1)
-                    .map { $0.trimmingCharacters(in: .whitespaces) }
-                if parts.count == 2, let pid = Int(parts[0]),
-                   parts[1].lowercased().contains("opencode") {
-                    alive.insert(pid)
-                }
+        var shells: [Int: String] = [:]
+        for (pid, comm) in ps(["-o", "pid=,comm="], pids: entries.values.map(\.pid)) {
+            if isAgentProcess(comm) {
+                alive.insert(pid)
+            } else if comm.hasSuffix("zsh") {
+                shells[pid] = comm
+            }
+        }
+        if !shells.isEmpty {
+            // a zsh counts only when it is the wrapper of the ticket it is recorded for
+            let keys = Dictionary(entries.map { ($0.value.pid, $0.key) }, uniquingKeysWith: { a, _ in a })
+            for (pid, arguments) in ps(["-o", "pid=,args="], pids: Array(shells.keys))
+            where isAgentProcess(shells[pid] ?? "", arguments: arguments, key: keys[pid] ?? "") {
+                alive.insert(pid)
             }
         }
 
@@ -172,6 +193,27 @@ public struct AgentsFile: Equatable {
             }
         }
         return (live, failed)
+    }
+
+    /// `ps <fields> -p <pids>` as pid → the rest of the line.
+    private static func ps(_ fields: [String], pids: [Int]) -> [Int: String] {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/ps")
+        process.arguments = fields + ["-p", pids.map(String.init).joined(separator: ",")]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        guard (try? process.run()) != nil else { return [:] }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        var result: [Int: String] = [:]
+        for line in (String(data: data, encoding: .utf8) ?? "").split(separator: "\n") {
+            let parts = line.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 1)
+            if parts.count == 2, let pid = Int(parts[0]) {
+                result[pid] = parts[1].trimmingCharacters(in: .whitespaces)
+            }
+        }
+        return result
     }
 }
 

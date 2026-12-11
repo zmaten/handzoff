@@ -51,6 +51,9 @@ const STATE_COLORS: Record<string, Color> = {
   testing: Color.Blue,
   analyzed: Color.Green,
   tested: Color.Green,
+  "in review": Color.Green,
+  "pull request needs you": Color.Purple,
+  "pull request blocked": Color.Red,
   settled: Color.SecondaryText,
 };
 
@@ -167,6 +170,23 @@ function TicketItem({ ticket, templates }: { ticket: Ticket; templates: string[]
             )}
             {has("pause") && (
               <Action title="Pause" icon={Icon.Pause} onAction={() => run("pause", ticket, {}, "Paused")} />
+            )}
+            {has("fix-checks") && (
+              <Action
+                title="Fix Failing Checks"
+                icon={Icon.WrenchScrewdriver}
+                onAction={() => run("fix-checks", ticket, {}, `Fixing checks for ${ticket.key}`)}
+              />
+            )}
+            {has("address-review") && (
+              <Action
+                title="Address Review Comments"
+                icon={Icon.SpeechBubbleActive}
+                onAction={() => run("address-review", ticket, {}, `Addressing review for ${ticket.key}`)}
+              />
+            )}
+            {has("open-pr") && (
+              <Action title="Open Pull Request" icon={Icon.Globe} onAction={() => run("open-pr", ticket)} />
             )}
             <Action.OpenInBrowser title="Open in Jira" url={ticket.url} />
             <Action

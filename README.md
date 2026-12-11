@@ -50,6 +50,7 @@ It has three parts:
 `./install.sh` offers to install OpenCode, jq and jarkdown when they are
 missing, so you can skip those three.
 - Optional: `pandoc`, to copy an analysis brief into Jira with its formatting
+- Optional: the [GitHub CLI](https://cli.github.com) (`brew install gh`, then `gh auth login`), for pull requests
 - A Jira Cloud site and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens)
 
 ## Install
@@ -191,8 +192,34 @@ Click the hands in the menu bar. Each row is a ticket; hover it for the actions.
 
 With the default prompts an agent leaves its changes uncommitted. Review the
 worktree (`<repo>/.worktrees/<KEY>`, branch `feat/<KEY>` or `fix/<KEY>`), then
-commit and open the pull request yourself. A bare `git push` in a ticket
-worktree only ever publishes the ticket's own branch.
+publish it from the review sheet, or commit and push yourself. A bare
+`git push` in a ticket worktree only ever publishes the ticket's own branch.
+
+### Pull requests
+
+Click a row that is ready for review: the sheet shows the agent's summary, the
+changed files and a title you can edit. **Open draft pull request** commits the
+changes, pushes the ticket branch and opens one pull request per changed
+repository, with the summary as its description. This needs the GitHub CLI.
+
+| Row says | Meaning | What you can do |
+|---|---|---|
+| In review | Checks are running or reviewers have not answered | Nothing; it is not in the Inbox |
+| Pull request blocked | Checks fail, or the branch conflicts | **Fix failing checks** hands the failing logs to the agent |
+| Pull request needs you | Changes requested, open comments, or approved and ready to merge | **Address review comments** hands the open threads to the agent |
+| In review, "waiting for another look" | You pushed or replied after the feedback; the reviewer has not come back | Nothing |
+| Changes ready | The agent changed the worktree after the pull request opened | Review, then **Push changes to the pull request** |
+
+Agents never commit to a pull request or push by themselves: what they change
+stays in the worktree until you push it from the sheet. A pull request you
+opened by hand for a ticket branch is picked up too. When every pull request of
+a ticket has merged, the ticket settles, and worktrees that hold nothing else
+are removed (branches stay). A ticket you already settled comes back to the
+board while its pull request needs you, and returns to the archive afterwards.
+
+Opening a pull request adds it to the Jira ticket as a web link, and moves the
+ticket to `PR_JIRA_STATUS` when you set one. The title template, draft mode and
+the Jira steps are settings in `config.env`; see `engine/config.env.example`.
 
 For tests against running services, set `TEST_STACK_UP` and `TEST_STACK_DOWN`
 in `config.env`. Handzoff starts the stack before each test run, on a port of
@@ -208,6 +235,7 @@ Everything the app does is also a CLI command — `handzoff help` lists them:
 ```sh
 handzoff analyze PROJ-123
 handzoff implement PROJ-123
+handzoff pr PROJ-123    # commit, push, open a draft pull request
 handzoff run            # fetch assigned tickets and start agents for the new ones
 DRY_RUN=1 handzoff run  # show what would happen
 ```
@@ -230,6 +258,10 @@ confines them in two layers instead:
 The sandbox limits writes, not reads or network access: an agent can read
 files outside the workspace and can reach the internet. Do not point it at
 tickets or repositories you would not trust a contractor with.
+
+Review comments handed to an agent are text written by other people. In a
+public repository only comments from people with write access are passed on,
+and the agent is told to weigh them, not to obey them.
 
 ## Where things live
 

@@ -30,7 +30,7 @@ functionality straight to `main`.
 | Data | Location (override) |
 |---|---|
 | Config | `~/.config/handzoff/config.env` (`HANDZOFF_CONFIG`) |
-| State: `agents.json` as `{KEY: {pid, exit, files}}`, `sessions.json`, `stack-ports`, `ui_*` | `~/.local/share/handzoff/state` (`HANDZOFF_HOME`, `HANDZOFF_STATE`) |
+| State: `agents.json` as `{KEY: {pid, exit, files}}`, `sessions.json`, `prs.json` as `{KEY: [pull request per repo]}`, `stack-ports`, `ui_*` | `~/.local/share/handzoff/state` (`HANDZOFF_HOME`, `HANDZOFF_STATE`) |
 | Isolated OpenCode session store | `~/.local/share/handzoff/opencode` |
 | Ticket context | `$WORKSPACE_ROOT/.jira-context` (`HANDZOFF_CONTEXT_DIR`, `state/ui_context`) |
 | jarkdown working dir (its `.env` with the Jira token, mode 600) | `~/.local/share/handzoff/jarkdown` |
@@ -56,6 +56,21 @@ Architecture rules worth keeping:
   the engine from the `handzoff://` URL scheme and are spliced into paths.
 - **`spawn_agent` is the only place that starts opencode** and the only writer
   of an agent's pid; `launch_agent`, `launch_resume` and `resume` all go through it.
+- **Pull requests go through the engine, and only on a click.** `handzoff pr`
+  is the only thing that commits and pushes; `pr-fix` and `pr-review` start an
+  agent that changes the worktree and stops. The forge is reached only through
+  the `forge_*` functions (GitHub via `gh`), and `prs.json` is written only by
+  `prs_apply`. `pr-sync` is polled by the app: it keeps its own error log and
+  writes no `script-status.json`, so it cannot hide the outcome of a user action.
+  In the app, `PullRequestStatus` (`HandzoffCore/PullRequests.swift`) turns the
+  records into a row state; local work a pull request lacks outranks it.
+  `answered` (set by the engine) means the feedback is older than the author's
+  last push or reply, so the row waits on the reviewer although GitHub still
+  says "changes requested". A settled ticket is pulled back onto the board
+  while its pull request needs the user (`reviewPullRequests`) and returns to
+  the archive afterwards. `HANDZOFF_SNAPSHOT_SHEET=<png>` (with
+  `HANDZOFF_AUTOTEST=1`, optional `HANDZOFF_SNAPSHOT_SHEET_KEY`) renders the
+  review sheet, which the board snapshot does not cover.
 - **Generated ticket files** (analysis, summary, test report, question) are
   located through `TicketArtifact` in the app — central context copy first,
   then worktree copies. Pure logic lives in `HandzoffCore` so it is testable;
@@ -85,6 +100,14 @@ Architecture rules worth keeping:
   `Text(_, style: .time)` (self-updating). Run the churn harness
   (`HANDZOFF_AUTOTEST=1`, exits 0 after 30 state updates) after adding any
   new animation or tooltip to a row.
+- **Git reads `info/exclude` from the repository, not from a linked worktree's
+  git dir.** handzoff's own files are ignored through
+  `git rev-parse --git-path info/exclude` (`exclude_own_files`). Do not name
+  ignored paths in an exclude pathspec: `git add` then fails with "paths are
+  ignored".
+- **A function that ends in `[[ … ]] && cmd` returns 1 when the test is false,**
+  and under `set -e` that kills the script at the call site. End such
+  functions with `return 0` or use `if`.
 - `build-app.sh` aborts silently on compile errors — always confirm the
   "built:" line before launching
 - `UNUserNotificationCenter` requires a bundle; bare SPM binary must guard
@@ -171,7 +194,19 @@ DONE:
   `handzoff stack-down KEY`. The engine stays generic; project glue (e.g. the
   Flowio Deploykit stack) lives in the user's config dir.
 
+- ✅ Pull requests: `handzoff pr KEY` (review sheet: "Open draft pull request")
+  commits, pushes and opens a draft per changed repo; `pr-sync` follows checks,
+  reviews and merges into `state/prs.json` (rows: in review / blocked / needs
+  you; merged settles the ticket and removes clean worktrees); `pr-fix` and
+  `pr-review` hand failing checks and review threads to the agent. Click-only:
+  agents never push. Settings: `PR_TITLE`, `PR_DRAFT`, `PR_JIRA_LINK`,
+  `PR_JIRA_STATUS`, `PR_CLEANUP_MERGED`, `PR_FIX_PROMPT`, `PR_REVIEW_PROMPT`
+  (config.env only, not in the Settings sheet yet).
+
 BACKLOG:
+- Pull requests, next steps: post the agent's reply notes to the review
+  threads; rebase on conflicts; opt-in automatic fix rounds with a cap; the PR
+  settings in the Settings sheet; pull requests waiting for the user's review
 - Brainstorm making the product universal — Windows support, work-management
   tools beyond Jira, monetization options
 - Re-attempt richer hover styling (accent highlight) incrementally, verifying

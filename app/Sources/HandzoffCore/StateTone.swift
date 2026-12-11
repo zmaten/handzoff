@@ -26,12 +26,12 @@ public enum StateTone: String, CaseIterable, Sendable {
 extension TicketState {
     public var tone: StateTone {
         switch self {
-        case .failed: return .error
+        case .failed, .prFailing: return .error
         case .inconclusive: return .warning
-        case .needsInput, .needsReview, .analyzed, .paused: return .attention
+        case .needsInput, .needsReview, .analyzed, .paused, .prFeedback: return .attention
         case .analyzing, .implementing, .testing: return .running
         case .new, .idle: return .queued
-        case .tested, .settled: return .complete
+        case .tested, .inReview, .settled: return .complete
         }
     }
 }
@@ -43,17 +43,20 @@ extension TicketState {
     public var displayRank: Int {
         switch self {
         case .failed: return 0
-        case .inconclusive: return 1
-        case .needsInput: return 2
-        case .needsReview: return 3
-        case .analyzed: return 4
-        case .paused: return 5
-        case .tested: return 6
-        case .testing: return 7
-        case .implementing: return 8
-        case .analyzing: return 9
-        case .new: return 10
-        case .idle: return 11
+        case .prFailing: return 1
+        case .inconclusive: return 2
+        case .needsInput: return 3
+        case .prFeedback: return 4
+        case .needsReview: return 5
+        case .analyzed: return 6
+        case .paused: return 7
+        case .inReview: return 8
+        case .tested: return 9
+        case .testing: return 10
+        case .implementing: return 11
+        case .analyzing: return 12
+        case .new: return 13
+        case .idle: return 14
         case .settled: return 1000
         }
     }
@@ -80,7 +83,9 @@ extension TicketState {
         case .analyzing: return 0.25
         case .analyzed: return 0.4
         case .implementing: return 0.55
-        case .needsReview: return 0.7
+        // a pull request says nothing about the test phase; the store raises
+        // this to the end of the pipeline when a test run passed
+        case .needsReview, .inReview, .prFeedback, .prFailing: return 0.7
         case .testing: return 0.85
         case .tested: return 1
         case .paused, .needsInput, .inconclusive: return fraction(forMode: mode)

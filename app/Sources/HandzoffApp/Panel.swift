@@ -630,6 +630,7 @@ struct PanelView: View {
     private func groupTitle(_ state: TicketState) -> String {
         if state.needsYou { return "Needs you" }
         switch state {
+        case .inReview: return "In review"
         case .tested: return "Verified"
         case .analyzing, .implementing, .testing: return "Running"
         case .settled: return "Settled"
@@ -744,17 +745,23 @@ struct PanelView: View {
         let failed = tickets.count { store.failedAgents.contains($0.key) }
         let inconclusive = tickets.count { store.inconclusiveAgents.contains($0.key) }
         let waiting = tickets.count { store.waitingAgents.contains($0.key) && !store.settledKeys.contains($0.key) }
-        let review = tickets.count { store.needsReviewKeys.contains($0.key) && !store.settledKeys.contains($0.key) }
+        let review = tickets.count { store.state(for: $0) == .needsReview }
+        let blocked = tickets.count { store.state(for: $0) == .prFailing }
+        let feedback = tickets.count { store.state(for: $0) == .prFeedback }
+        let inReview = tickets.count { store.state(for: $0) == .inReview }
         let analysed = tickets.count { store.state(for: $0) == .analyzed }
         let pausedCount = tickets.count { store.state(for: $0) == .paused }
         var parts: [(String, Color)] = []
         if failed > 0 { parts.append(("\(failed) failed", TicketState.failed.color)) }
+        if blocked > 0 { parts.append(("\(blocked) PR blocked", TicketState.prFailing.color)) }
         if inconclusive > 0 { parts.append(("\(inconclusive) inconclusive", TicketState.inconclusive.color)) }
         if waiting > 0 { parts.append(("\(waiting) input", TicketState.needsInput.color)) }
+        if feedback > 0 { parts.append(("\(feedback) PR feedback", TicketState.prFeedback.color)) }
         if review > 0 { parts.append(("\(review) review", TicketState.needsReview.color)) }
         if analysed > 0 { parts.append(("\(analysed) analysed", TicketState.analyzed.color)) }
         if pausedCount > 0 { parts.append(("\(pausedCount) paused", TicketState.paused.color)) }
         if working > 0 { parts.append(("\(working) running", TicketState.implementing.color)) }
+        if inReview > 0 { parts.append(("\(inReview) in review", TicketState.inReview.color)) }
         if !showStates { parts = [] }
 
         // each count carries the tone of the rows it counts, so the header
@@ -843,9 +850,11 @@ struct PanelView: View {
             onSnooze: { store.snooze(ticket, hours: $0) },
             onUnsnooze: { store.unsnooze(ticket.key) },
             onTap: {
-                if store.state(for: ticket) == .needsInput {
+                let state = store.state(for: ticket)
+                if state == .needsInput {
                     questionTicket = ticket
-                } else if store.state(for: ticket) == .needsReview {
+                } else if state == .needsReview || state == .inReview
+                            || state == .prFeedback || state == .prFailing {
                     summaryTicket = ticket
                 } else if store.state(for: ticket) == .failed {
                     errorPopupTicket = ticket
@@ -887,6 +896,13 @@ struct PanelView: View {
             hasTestReport: store.path(.testReport, ticket.key) != nil,
             onOpenTestReport: { store.openTestReport(ticket) },
             failurePhase: store.errorPhase(for: ticket.key)?.rawValue,
+            pullRequest: store.pullRequestStatus(ticket.key),
+            canPublish: store.canPublish(ticket),
+            publishing: store.publishingKeys.contains(ticket.key),
+            onPublish: { summaryTicket = ticket },
+            onOpenPullRequest: { store.openPullRequests(ticket) },
+            onFixChecks: { store.fixFailingChecks(ticket) },
+            onAddressReview: { store.addressReviewComments(ticket) },
             quietStatus: usualStatus != nil && ticket.status == usualStatus
         )
     }
@@ -972,6 +988,16 @@ struct TicketRow: View {
     /// Phase that failed (`analysis`, `implementation`, `testing`); the raw
     /// error stays in the popup, the row only says what failed.
     let failurePhase: String?
+    /// The ticket's pull requests, when it has any.
+    var pullRequest: PullRequestStatus?
+    /// There is finished work to publish: no pull request yet, or one that
+    /// lacks what is in the worktrees.
+    var canPublish = false
+    var publishing = false
+    var onPublish: () -> Void = {}
+    var onOpenPullRequest: () -> Void = {}
+    var onFixChecks: () -> Void = {}
+    var onAddressReview: () -> Void = {}
     /// The ticket's Jira status is the one most of its section shares; the
     /// pill would only repeat it, so it collapses.
     var quietStatus: Bool = false
@@ -1068,6 +1094,25 @@ struct TicketRow: View {
                         .frame(width: snoozed ? nil : 0)
                         .clipped()
                         .opacity(snoozed ? 1 : 0)
+                    // Pull request chip: always in the tree, collapsed without a
+                    // pull request. Its colour is the pull request's own tone,
+                    // which can differ from the row's while local work is pending.
+                    Button(action: onOpenPullRequest) {
+                        HStack(spacing: 2) {
+                            Image(systemName: "arrow.triangle.pull")
+                            Text(pullRequest?.reference ?? "")
+                                .monospacedDigit()
+                        }
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(pullRequestColor)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, 5)
+                    .fixedSize()
+                    .frame(width: showsPullRequest ? nil : 0, alignment: .leading)
+                    .clipped()
+                    .opacity(showsPullRequest ? (settled ? 0.6 : 1) : 0)
+                    .help(pullRequestTooltip)
                     // NEW badge is always in the tree — hidden via opacity.
                     // Conditional insertion here crashed AttributeGraph.
                     // Neutral, not blue: blue is the running tone, and this
@@ -1130,6 +1175,11 @@ struct TicketRow: View {
                     .rowActionHover(tint: .primary)
                     .help("Run tests")
                     .rowActionShown(showTest)
+                Button(action: onPublish) { Image(systemName: "arrow.triangle.pull") }
+                    .buttonStyle(.plain)
+                    .rowActionHover(tint: .primary)
+                    .help(publishTitle)
+                    .rowActionShown(showPublish)
                 Button(action: onPrompt) { Image(systemName: "text.bubble") }
                     .buttonStyle(.plain)
                     .rowActionHover(tint: .primary)
@@ -1257,6 +1307,15 @@ struct TicketRow: View {
             entries.append(.action("Run tests", symbol: "testtube.2", onTest))
         }
         entries.append(.action("Prompt…", symbol: "text.bubble", onPrompt))
+        if showPublish {
+            entries.append(.action(publishTitle + "…", symbol: "arrow.triangle.pull", onPublish))
+        }
+        if !working, pullRequest?.hasFailingChecks == true {
+            entries.append(.action("Fix failing checks", symbol: "wrench.and.screwdriver", onFixChecks))
+        }
+        if !working, pullRequest?.hasFeedback == true {
+            entries.append(.action("Address review comments", symbol: "text.bubble.fill", onAddressReview))
+        }
         return entries
     }
 
@@ -1280,6 +1339,7 @@ struct TicketRow: View {
                 .action("View transcript", onViewTranscript),
             ]),
             .action("Open in Jira", symbol: "arrow.up.right.square", onJira),
+            .action(pullRequestMenuTitle, symbol: "arrow.triangle.pull", enabled: showsPullRequest, onOpenPullRequest),
             .action("Copy analysis for Jira", symbol: "doc.on.doc", enabled: hasAnalysis, onCopyForJira),
             .divider,
             .action(settled ? "Unsettle" : "Settle",
@@ -1327,6 +1387,31 @@ struct TicketRow: View {
     private var showTest: Bool {
         !settled && !isAnalysis && (state == .needsReview || state == .tested)
     }
+    private var showPublish: Bool { !settled && canPublish && !publishing }
+    private var publishTitle: String {
+        pullRequest?.isOpen == true ? "Push to the pull request" : "Open a pull request"
+    }
+    /// A pull request to point at: an open one, or the merged ones.
+    private var showsPullRequest: Bool {
+        guard let pullRequest else { return false }
+        return pullRequest.hasLink
+    }
+    /// "Open pull request #12", or "Open pull requests #7, #12" for a
+    /// ticket spanning repositories (each opens in its own tab).
+    private var pullRequestMenuTitle: String {
+        guard let pullRequest, showsPullRequest else { return "Open pull request" }
+        let count = pullRequest.isOpen ? pullRequest.open.count : pullRequest.merged.count
+        return (count > 1 ? "Open pull requests " : "Open pull request ") + pullRequest.reference
+    }
+    private var pullRequestColor: Color {
+        guard let pullRequest, pullRequest.isOpen else { return .secondary }
+        return (pullRequest.ticketState ?? .inReview).color
+    }
+    private var pullRequestTooltip: String {
+        guard let pullRequest, showsPullRequest else { return "" }
+        let lines = (pullRequest.isOpen ? pullRequest.open : pullRequest.merged).map(\.statusLine)
+        return (lines + ["Click to open in the browser"]).joined(separator: "\n")
+    }
     /// Settling is for finished or abandoned work; running and untouched rows
     /// keep it in the menus only.
     private var showSettle: Bool {
@@ -1341,6 +1426,7 @@ struct TicketRow: View {
     private var detailText: String {
         if failed { return failureText }
         if working { return logTail ?? " " }
+        if publishing { return "Publishing — committing, pushing, opening the pull request" }
         switch state {
         case .needsInput:
             return "\(questionHeader ?? "Question waiting") — click to answer"
@@ -1349,15 +1435,21 @@ struct TicketRow: View {
                 : "Tests inconclusive — click to open the worktree"
         case .paused: return "Paused — click ▶ to resume"
         case .analyzed: return "Analysis ready — click ▶ to implement"
-        case .needsReview: return "Ready for review — click to open the summary"
+        case .needsReview:
+            return pullRequest?.isOpen == true
+                ? "Changes ready — click to review and push them"
+                : "Ready for review — click to open the summary"
+        case .inReview, .prFeedback, .prFailing:
+            return "\(pullRequest?.summary ?? "Pull request open") — click for details"
         default: return " "
         }
     }
 
     private var hasDetail: Bool {
         if working { return !(logTail ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
-        return failed || pausedState || needsInput || state == .analyzed
+        return failed || pausedState || needsInput || publishing || state == .analyzed
             || state == .needsReview || state == .inconclusive
+            || state == .inReview || state == .prFeedback || state == .prFailing
     }
 
     /// Failures speak in their tone; on a tinted row plain secondary grey
