@@ -104,6 +104,9 @@ final class Store: ObservableObject {
     @Published var pendingReviews: [String: Bool] = [:]
     /// Reviews whose findings are being posted to the forge right now.
     @Published var postingReviews: Set<String> = []
+    /// Pull requests whose approval is on its way to the forge, by
+    /// "owner/name#12".
+    @Published var approvingPullRequests: Set<String> = []
     /// Settled tickets the app pulled back onto the board because their pull
     /// request needs the user. They return to the archive once it no longer does.
     var reactivatedKeys: Set<String> = []
