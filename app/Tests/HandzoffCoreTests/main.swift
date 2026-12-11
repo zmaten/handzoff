@@ -603,6 +603,7 @@ func testContractFixtures() {
     checkEqual(ready?.open.map(\.number), [7], "the open pull request wins over a closed one on the branch")
     checkEqual(ready?.merged.map(\.number), [4], "a fork's pull request is ignored; the merged one is kept")
     checkEqual(ready?.open.first?.title, #"fix: ABC-1 "quoted" title"#, "title survives escaping")
+    checkEqual(ready?.open.first.map { [$0.base, $0.head] }, ["main", "0123abc"], "base branch and head commit")
     checkEqual(ready?.need, .readyToMerge, "approved with passing checks is ready to merge")
     checkEqual(ready?.ticketState, .prFeedback, "ready to merge is your move")
     let blocked = prs.status(for: "ABC-RUN")
@@ -867,6 +868,16 @@ func testPullRequests() {
     check(!partly.allMerged, "merged next to closed: one repository was not delivered, no settling")
     check(partly.hasLink && !abandoned.hasLink, "a merged pull request can still be opened")
     check(PullRequestsFile().status(for: "ABC-1") == nil, "no record, no status")
+
+    // what a worktree's commits are compared with to find unpublished work
+    let openPR = PullRequest(repo: "web", number: 1, branch: "feat/x", head: "abc123")
+    let mergedPR = PullRequest(repo: "web", number: 1, state: .merged, branch: "feat/x", head: "abc123")
+    let closedPR = PullRequest(repo: "web", number: 1, state: .closed, branch: "feat/x")
+    checkEqual(Git.publishedRevision(of: openPR, base: "main"), "origin/feat/x", "open: the pushed branch")
+    checkEqual(Git.publishedRevision(of: mergedPR, base: "main"), "abc123", "merged: the commit it merged at")
+    checkEqual(Git.publishedRevision(of: closedPR, base: "main"), "origin/main", "closed: the base branch")
+    checkEqual(Git.publishedRevision(of: nil, base: "main"), "origin/main", "no pull request: the base branch")
+    checkEqual(Git.publishedRevision(of: nil, base: ""), "", "no base known: uncommitted work only")
 
     checkEqual(pr("web", 12, draft: true, checks: .fail, review: .changesRequested, threads: 2).statusLine,
                "web #12: draft, checks failing, changes requested, 2 unresolved comments", "status line")

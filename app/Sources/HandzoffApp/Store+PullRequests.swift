@@ -113,21 +113,22 @@ extension Store {
         }
     }
 
-    /// Tickets with pull requests and local work those do not have yet. Runs
-    /// off the main thread (git), and only for tickets on the board.
+    /// Tickets with pull requests and local work those do not have yet, in
+    /// any of the ticket's worktrees: a repository a follow-up touched for
+    /// the first time counts as much as one with a pull request. Runs off the
+    /// main thread (git), and only for tickets on the board.
     nonisolated static func unpublishedKeys(in file: PullRequestsFile, visible: Set<String>,
                                             config: Config) -> Set<String> {
         var result = Set<String>()
         for (key, prs) in file.entries where visible.contains(key) {
-            let worktrees = config.worktrees(for: key)
-            guard !worktrees.isEmpty else { continue }
-            for pr in prs where pr.state != .closed {
-                guard let worktree = worktrees.first(where: {
-                    URL(fileURLWithPath: $0.repo).lastPathComponent == pr.repo
-                }) else { continue }
-                // a merged branch may be gone from the remote: only uncommitted work counts there
-                let branch = pr.state == .open ? pr.branch : ""
-                if Git.hasUnpublishedWork(at: worktree.path, key: key, branch: branch) {
+            let base = prs.first(where: { !$0.base.isEmpty })?.base ?? ""
+            for worktree in config.worktrees(for: key) {
+                let repo = URL(fileURLWithPath: worktree.repo).lastPathComponent
+                // a repository can have several on the branch: the open one wins, then a merged one
+                let rank: [PullRequest.State: Int] = [.open: 0, .merged: 1, .closed: 2]
+                let pr = prs.filter { $0.repo == repo }.min { rank[$0.state, default: 2] < rank[$1.state, default: 2] }
+                let since = Git.publishedRevision(of: pr, base: base)
+                if Git.hasUnpublishedWork(at: worktree.path, key: key, since: since) {
                     result.insert(key)
                     break
                 }

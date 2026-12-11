@@ -24,6 +24,9 @@ public struct PullRequest: Decodable, Equatable, Identifiable, Sendable {
     public let state: State
     public let draft: Bool
     public let branch: String
+    /// The branch it merges into, and the commit it was last seen at.
+    public let base: String
+    public let head: String
     public let checks: Checks
     public let review: Review
     public let mergeable: Mergeable
@@ -34,10 +37,10 @@ public struct PullRequest: Decodable, Equatable, Identifiable, Sendable {
     public let answered: Bool
 
     public init(repo: String, number: Int, url: String = "", title: String = "", state: State = .open,
-                draft: Bool = false, branch: String = "", checks: Checks = .none, review: Review = .none,
+                draft: Bool = false, branch: String = "", base: String = "", head: String = "", checks: Checks = .none, review: Review = .none,
                 mergeable: Mergeable = .unknown, threads: Int = 0, answered: Bool = false) {
         self.repo = repo; self.number = number; self.url = url; self.title = title; self.state = state
-        self.draft = draft; self.branch = branch; self.checks = checks; self.review = review
+        self.draft = draft; self.branch = branch; self.base = base; self.head = head; self.checks = checks; self.review = review
         self.mergeable = mergeable; self.threads = threads; self.answered = answered
     }
 
@@ -48,7 +51,7 @@ public struct PullRequest: Decodable, Equatable, Identifiable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case repo, number, url, title, state, draft, branch, checks, review, mergeable, threads, answered
+        case repo, number, url, title, state, draft, branch, base, head, checks, review, mergeable, threads, answered
     }
 
     /// A value the app does not know yet (a newer engine) reads as the
@@ -63,6 +66,8 @@ public struct PullRequest: Decodable, Equatable, Identifiable, Sendable {
         state = State(rawValue: text(.state)) ?? .closed
         draft = (try? c.decode(Bool.self, forKey: .draft)) ?? false
         branch = text(.branch)
+        base = text(.base)
+        head = text(.head)
         checks = Checks(rawValue: text(.checks)) ?? .none
         review = Review(rawValue: text(.review)) ?? .none
         mergeable = Mergeable(rawValue: text(.mergeable)) ?? .unknown
@@ -231,15 +236,29 @@ public extension Git {
     /// uncommitted changes (handzoff's own files aside, which the engine keeps
     /// ignored; `opencode.json` is its file unless the repository tracks one)
     /// or commits that were never pushed to the branch.
-    static func hasUnpublishedWork(at dir: String, key: String, branch: String) -> Bool {
+    static func hasUnpublishedWork(at dir: String, key: String, since revision: String) -> Bool {
         if let status = run(["status", "--porcelain"], cwd: dir),
            status.split(separator: "\n").contains(where: { !isOwnFile(statusLine: String($0), key: key) }) {
             return true
         }
-        guard !branch.isEmpty,
-              let ahead = run(["rev-list", "--count", "origin/\(branch)..HEAD"], cwd: dir),
+        guard !revision.isEmpty,
+              let ahead = run(["rev-list", "--count", "\(revision)..HEAD"], cwd: dir),
               let count = Int(ahead.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
         return count > 0
+    }
+
+    /// What a ticket worktree's commits are compared with to find work a
+    /// pull request lacks: the pushed branch while it is open, the commit
+    /// it merged at (the branch may be gone), and the base branch when the
+    /// repository has no pull request yet or only a closed one.
+    static func publishedRevision(of pr: PullRequest?, base: String) -> String {
+        let onBase = base.isEmpty ? "" : "origin/" + base
+        guard let pr else { return onBase }
+        switch pr.state {
+        case .open: return pr.branch.isEmpty ? "" : "origin/" + pr.branch
+        case .merged: return pr.head
+        case .closed: return onBase
+        }
     }
 
     /// An untracked file handzoff itself put into the worktree. Worktrees made
