@@ -109,16 +109,24 @@ public enum PullRequestNeed: Equatable, Sendable {
 public struct PullRequestStatus: Equatable, Sendable {
     public let open: [PullRequest]
     public let merged: [PullRequest]
+    /// Closed without merging: that repository's work was not delivered.
+    public let closed: [PullRequest]
 
     public init(_ prs: [PullRequest]) {
-        open = prs.filter { $0.state == .open }.sorted { ($0.repo, $0.number) < ($1.repo, $1.number) }
-        merged = prs.filter { $0.state == .merged }.sorted { ($0.repo, $0.number) < ($1.repo, $1.number) }
+        func those(_ state: PullRequest.State) -> [PullRequest] {
+            prs.filter { $0.state == state }.sorted { ($0.repo, $0.number) < ($1.repo, $1.number) }
+        }
+        open = those(.open)
+        merged = those(.merged)
+        closed = those(.closed)
     }
 
     public var isOpen: Bool { !open.isEmpty }
-    /// Every pull request of the ticket has merged. Closed ones do not count:
-    /// a closed pull request was abandoned, not delivered.
-    public var allMerged: Bool { open.isEmpty && !merged.isEmpty }
+    /// Every pull request of the ticket has merged. A closed one was
+    /// abandoned, not delivered, so it keeps the ticket from settling.
+    public var allMerged: Bool { open.isEmpty && closed.isEmpty && !merged.isEmpty }
+    /// There is a pull request worth opening in the browser.
+    public var hasLink: Bool { isOpen || !merged.isEmpty }
 
     public var hasFailingChecks: Bool { open.contains { $0.checks == .fail } }
     public var unresolvedThreads: Int { open.reduce(0) { $0 + $1.threads } }

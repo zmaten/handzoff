@@ -1394,7 +1394,7 @@ struct TicketRow: View {
     /// A pull request to point at: an open one, or the merged ones.
     private var showsPullRequest: Bool {
         guard let pullRequest else { return false }
-        return pullRequest.isOpen || pullRequest.allMerged
+        return pullRequest.hasLink
     }
     /// "Open pull request #12", or "Open pull requests #7, #12" for a
     /// ticket spanning repositories (each opens in its own tab).

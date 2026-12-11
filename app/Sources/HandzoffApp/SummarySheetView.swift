@@ -235,7 +235,7 @@ struct SummarySheetView: View {
     }
 
     private var status: PullRequestStatus? { store.pullRequestStatus(ticket.key) }
-    private var hasPullRequest: Bool { status.map { $0.isOpen || $0.allMerged } ?? false }
+    private var hasPullRequest: Bool { status?.hasLink ?? false }
     private var publishing: Bool { store.publishingKeys.contains(ticket.key) }
     private var agentBusy: Bool {
         store.activeAgents.contains(ticket.key) || store.pendingActions[ticket.key] != nil

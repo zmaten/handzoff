@@ -863,6 +863,9 @@ func testPullRequests() {
     checkEqual(done.summary, "Merged #7, #12", "merged summary")
     let abandoned = status(pr(state: .closed))
     check(!abandoned.allMerged && !abandoned.isOpen, "a closed pull request neither settles nor blocks")
+    let partly = status(pr("web", 12, state: .merged), pr("api", 7, state: .closed))
+    check(!partly.allMerged, "merged next to closed: one repository was not delivered, no settling")
+    check(partly.hasLink && !abandoned.hasLink, "a merged pull request can still be opened")
     check(PullRequestsFile().status(for: "ABC-1") == nil, "no record, no status")
 
     checkEqual(pr("web", 12, draft: true, checks: .fail, review: .changesRequested, threads: 2).statusLine,

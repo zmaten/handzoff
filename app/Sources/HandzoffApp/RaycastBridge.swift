@@ -72,7 +72,7 @@ enum RaycastBridge {
         if state == .failed { result += ["retry", "open-log"] }
         // publishing needs the review sheet, so it is not offered here
         if let pullRequest = store.pullRequestStatus(ticket.key) {
-            if pullRequest.isOpen || pullRequest.allMerged { result.append("open-pr") }
+            if pullRequest.hasLink { result.append("open-pr") }
             if !working, pullRequest.hasFailingChecks { result.append("fix-checks") }
             if !working, pullRequest.hasFeedback { result.append("address-review") }
         }
