@@ -111,6 +111,10 @@ Then check the setup:
 handzoff check
 ```
 
+It also warns when OpenCode does not offer the model agents run with
+(`AGENT_MODEL`), for example when you skipped `opencode auth login` during
+the install and the model's provider is not connected.
+
 Run `./install.sh` again to update after a `git pull`. It never overwrites
 your config or data. `HANDZOFF_NO_APP=1 ./install.sh` installs only the CLI.
 

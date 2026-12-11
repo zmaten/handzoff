@@ -40,6 +40,11 @@ EOF
 # opencode stub: `run [-m MODEL] PROMPT` writes the artifact its phase owes
 cat >$BIN/opencode <<'EOF'
 #!/bin/zsh
+if [[ $1 == models ]]; then   # `handzoff check` asks which models exist
+  if [[ -f $HOME/opencode-models ]]; then cat $HOME/opencode-models
+  else print -l opencode/free-model acme/model; fi
+  exit 0
+fi
 key=${PWD:t}
 prompt=${@[-1]}
 print -r -- "$PWD" >>$HOME/opencode-cwds.log
@@ -161,6 +166,18 @@ check "demo app runs on scratch paths" \
   'grep -qx "HANDZOFF_HOME=${demo_env[1]:h}/home" $demo_env && grep -qx "HANDZOFF_CONTEXT_DIR=${demo_env[1]:h}/context" $demo_env'
 check "demo app has no engine behind its buttons" 'grep -qx "HANDZOFF_CLI=/usr/bin/true" $demo_env && grep -qx "HANDZOFF_DEMO=live" $demo_env'
 check "the caller's environment does not follow the demo app" '! grep -q "^LEAKED=" $demo_env'
+# check stops at the unreachable Jira site, after the model check
+out=$(AGENT_MODEL=acme/model $ENGINE check 2>&1)
+check "check finds the configured model" '[[ $out == *"model acme/model is available"* ]]'
+out=$(AGENT_MODEL=acme/mod $ENGINE check 2>&1)
+check "check warns when the model is not listed" '[[ $out == *"WARNING: model acme/mod is not available"* ]]'
+print -l $'\e[1macme/other\e[0m  Other' $'\e[1macme/model\e[0m  Model' >$HOME/opencode-models
+out=$(AGENT_MODEL=acme/model $ENGINE check 2>&1)
+check "check reads a coloured, table-shaped listing" '[[ $out == *"model acme/model is available"* ]]'
+: >$HOME/opencode-models
+out=$(AGENT_MODEL= $ENGINE check 2>&1)
+check "check warns when OpenCode lists no models" '[[ $out == *"OpenCode lists no models"* ]]'
+rm $HOME/opencode-models
 check "a key that is not a Jira key is refused" '! $ENGINE analyze ../../etc >/dev/null 2>&1'
 check "the refusal is reported in script-status.json" \
   '[[ $(jq -r .exit $STATE/script-status.json) == 1 && $(jq -r .error $STATE/script-status.json) == *usage* ]]'

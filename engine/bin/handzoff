@@ -34,7 +34,7 @@ handzoff — hand Jira tickets to opencode agents working in git worktrees
 Usage: handzoff <command> [TICKET-KEY] [TEXT]
 
 Setup
-  check                 verify dependencies, Jira login and the repo mapping
+  check                 verify dependencies, the agent model, Jira login and the repo mapping
   demo                  open the app on a made-up board: a look before anything is set up
   help                  this text
 
@@ -428,6 +428,30 @@ session_refresh() { # $1=key
   fi
 }
 
+# An agent whose model is not available exits 0 with nothing done, so say so
+# here. Ask OpenCode with the isolated session store an agent run uses (the
+# app's picker asks the normal store; both list the same models). This proves
+# the model is listed, not that its provider accepts a request. The list is
+# captured before matching: under pipefail an early `grep -q` exit can make
+# the producer's SIGPIPE fail the whole pipe. Only the first field counts, with
+# colour codes removed, so a table-shaped listing still matches.
+check_model() {
+  mkdir -p "${OC_DB:h}"
+  local models
+  models=$(env -u OPENCODE_SERVER_PASSWORD -u OPENCODE_SERVER_USERNAME OPENCODE_DB="$OC_DB" \
+    opencode models </dev/null 2>/dev/null | sed $'s/\e\\[[0-9;]*m//g' | awk '{print $1}') || models=""
+  if [[ -z "$models" ]]; then
+    info "WARNING: OpenCode lists no models — connect a provider (run: opencode auth login)"
+  elif [[ -z "${AGENT_MODEL:-}" ]]; then
+    : # OpenCode picks a model of its own
+  elif [[ $'\n'$models$'\n' == *$'\n'"$AGENT_MODEL"$'\n'* ]]; then
+    info "model $AGENT_MODEL is available"
+  else
+    info "WARNING: model $AGENT_MODEL is not available to agents — connect its provider (run: opencode auth login) or pick another model (opencode models lists them)"
+  fi
+  return 0
+}
+
 # --- Jira ----------------------------------------------------------------------
 cmd_check() {
   local bin
@@ -440,6 +464,7 @@ cmd_check() {
   elif ! gh auth status >/dev/null 2>&1; then
     info "optional: the GitHub CLI is not signed in (run: gh auth login)"
   fi
+  check_model
   require_jira
   local name
   name=$(curl -sfu "$JIRA_EMAIL:$JIRA_API_TOKEN" "$JIRA_SITE/rest/api/3/myself" | jq -r .displayName) \

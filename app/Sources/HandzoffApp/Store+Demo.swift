@@ -67,7 +67,7 @@ extension Store {
         extraTickets = []
         snoozedUntil = [:]
 
-        selectedModel = "opencode/x-preview-f-free"
+        selectedModel = "opencode/deepseek-v4.1-flash-free"
         availableModels = [selectedModel]
         sections = [sprint]
         collapsedSections = []
@@ -94,7 +94,7 @@ extension Store {
                       body: "No test covers a cart with more than one line, which is where the estimate goes wrong."),
             ],
             head: "demo", finishedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-1500)),
-            model: "opencode/x-preview-f-free")
+            model: "opencode/deepseek-v4.1-flash-free")
         var reviews = ReviewsFile(entries: [
             "rv_acme_web-221": ReviewRecord(repository: "acme/web", number: 221,
                                             title: "Show the delivery estimate in the cart", author: "mira",
