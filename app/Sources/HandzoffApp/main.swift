@@ -497,6 +497,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// activates whatever was clicked.
     private func hidePanel(restoreFocus: Bool = false) {
         panel?.orderOut(nil)
+        LabelBubble.shared.hideAll()
         if let monitor = clickMonitor { NSEvent.removeMonitor(monitor) }
         clickMonitor = nil
         guard restoreFocus, NSApp.isActive, let app = previousApp, !app.isTerminated else { return }

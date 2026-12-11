@@ -119,9 +119,10 @@ struct PullRequestRow: View {
     var focus: Focus?
     @UState private var hovering = ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT_HOVER"] == "1"
 
-    /// Under the title: what it waits for, then who wrote it and how big it is.
+    /// Under the title: who wrote it and how big it is. What it waits for
+    /// is the status icon's tooltip.
     private var detail: String {
-        var parts = [state.label]
+        var parts: [String] = []
         if showsAuthor, !listed.author.isEmpty { parts.append(listed.author) }
         // a review under way takes the place of the size: the row stays one line
         if let label = review.label {
@@ -132,18 +133,15 @@ struct PullRequestRow: View {
         return parts.joined(separator: " · ")
     }
 
-    /// The labels as one text: a dot in each label's colour, then its name.
-    /// One view however many labels there are, so the row's tree never
-    /// changes; what does not fit is cut with an ellipsis, and the tooltip
-    /// has them all.
+    /// The labels as one text: a dot in each label's colour, names left to
+    /// the tooltip. One view however many labels there are, so the row's
+    /// tree never changes.
     private var labelsText: AttributedString {
         var text = AttributedString()
         for label in listed.labels {
-            var dot = AttributedString(text.characters.isEmpty ? "● " : "   ● ")
+            var dot = AttributedString(text.characters.isEmpty ? "●" : " ●")
             dot.foregroundColor = label.rgb.map { Color(red: $0.red, green: $0.green, blue: $0.blue) } ?? .secondary
-            var name = AttributedString(label.name)
-            name.foregroundColor = .secondary
-            text += dot + name
+            text += dot
         }
         return text
     }
@@ -201,6 +199,7 @@ struct PullRequestRow: View {
                 .font(.callout)
                 .foregroundStyle(state.color)
                 .frame(width: 18, height: 18)
+                .help(state.label)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 0) {
                     Text(listed.reference)
@@ -237,13 +236,6 @@ struct PullRequestRow: View {
                         .frame(width: showsDraft ? nil : 0, alignment: .leading)
                         .clipped()
                         .opacity(showsDraft ? 1 : 0)
-                    // labels take what the line has left, and give way first
-                    Text(labelsText)
-                        .font(.caption2)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .padding(.leading, listed.labels.isEmpty ? 0 : 8)
-                        .help(listed.labelList)
                     Spacer(minLength: 8)
                     Text(age)
                         .font(.caption2)
@@ -256,11 +248,27 @@ struct PullRequestRow: View {
                     .font(.body)
                     .lineLimit(1)
                     .help(titleHelp)
-                Text(detail)
-                    .font(.caption)
-                    .lineLimit(1)
-                    .foregroundStyle(state.needsYou ? state.color : Color.secondary)
-                    .help(detailHelp)
+                HStack(spacing: 0) {
+                    // a space keeps the line when there is nothing to say: rows stay one height
+                    Text(detail.isEmpty ? " " : detail)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .foregroundStyle(.secondary)
+                        .help(detailHelp)
+                        .layoutPriority(1)
+                    Spacer(minLength: 8)
+                    // labels take what the line has left, and give way first
+                    Text(labelsText)
+                        .font(.caption2)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        // the names, with their dots, in a bubble a tooltip cannot draw
+                        .onHover { inside in
+                            if inside { LabelBubble.shared.show(listed.labels, owner: listed.id) }
+                            else { LabelBubble.shared.hide(owner: listed.id) }
+                        }
+                        .onDisappear { LabelBubble.shared.hide(owner: listed.id) }
+                }
             }
             Spacer(minLength: 0)
             // What the agent found: collapsed until a review is done.

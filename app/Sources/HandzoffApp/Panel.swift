@@ -1985,12 +1985,11 @@ struct TicketRow: View {
             || state == .inReview || state == .prFeedback || state == .prFailing
     }
 
-    /// Failures speak in their tone; on a tinted row plain secondary grey
-    /// sinks into the wash, so the line is drawn a step brighter there.
+    /// Failures speak in their tone; otherwise the line is the grey of the
+    /// key above it, so both lines of metadata read as one.
     private var detailColor: Color {
         if failed { return state.color }
-        if settled { return Color.secondary.opacity(0.6) }
-        return progress > 0 ? Color.primary.opacity(0.72) : .secondary
+        return settled ? Color.secondary.opacity(0.55) : .secondary
     }
 
     /// Neutral at rest; under the pointer the key takes the state icon's
