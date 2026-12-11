@@ -1908,6 +1908,24 @@ review_cached_clone() { # $1=owner/name -> prints the directory, cloning first w
   print -r -- "$dir"
 }
 
+# The worktree of a review is the author's checkout, and the engine writes its
+# own files into it outside the sandbox: the brief, the ticket's folder (with
+# rsync --delete), the agent log, the sandbox profile, opencode.json. A symbolic
+# link the pull request puts at one of those names would carry the write
+# anywhere the user can write. Prints the names of such links, one per line.
+# Names are compared in lower case: the file system ignores case.
+review_planted_links() { # $1=worktree $2=key $3=ticket the pull request names (may be empty)
+  local p name key=${(L)2} ticket=${(L)3}
+  for p in "$1"/*(ND@); do
+    name=${(L)p:t}
+    case "$name" in
+      .agent.log|.sandbox.sb|.stack.log|opencode.json|"$key"*) print -r -- "${p:t}" ;;
+      *) [[ -n "$ticket" && "$name" == "$ticket" ]] && print -r -- "${p:t}" ;;
+    esac
+  done
+  return 0
+}
+
 # Copies the Jira ticket a pull request names into the review worktree and
 # prints its key; prints nothing when the ticket cannot be had, which is no
 # reason not to review.
@@ -2112,7 +2130,7 @@ cmd_review_post() { # $1=review key [$2=all|none|indexes of the findings to post
 # Starts an agent review of a pull request; a review of the same pull request
 # starts over on its current head.
 cmd_review() { # $1=OWNER/REPO#N, the address of a pull request, or the key of an earlier review
-  local target=$1 repository number key pr checkout wt head base mb ticket known out prompt
+  local target=$1 repository number key pr checkout wt head base mb ticket known out prompt links
   if is_review_key "$target"; then
     require_key review "$target"
     repository=$(review_field "$target" repository) number=$(review_field "$target" number)
@@ -2160,6 +2178,8 @@ cmd_review() { # $1=OWNER/REPO#N, the address of a pull request, or the key of a
       || die "could not check out $repository#$number: ${out:0:300}"
   fi
   head=$(git -C "$wt" rev-parse HEAD)
+  links=$(review_planted_links "$wt" "$key" "$(jq -r .ticket <<<"$pr")")
+  [[ -z "$links" ]] || die "$repository#$number contains symbolic links where handzoff writes its own files (${links//$'\n'/, }); writing through them would reach outside the worktree, so it is not reviewed"
   mb=$(git -C "$wt" merge-base "refs/remotes/origin/$base" HEAD 2>/dev/null) || mb="origin/$base"
   # A blobless clone fetches file contents when they are first read, which the
   # sandbox does not let the agent do: the diff's are on disk before it starts.

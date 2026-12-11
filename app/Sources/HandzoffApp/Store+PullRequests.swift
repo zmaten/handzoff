@@ -218,12 +218,16 @@ extension Store {
     /// What a ticket's pull requests need is a reviewer's feedback, and the
     /// user's list has every one of them: `announceOwnFeedback` says it, with
     /// the reviewer's name, so the ticket's notification would be a second one.
+    /// Not while the list's last refresh failed: the feedback would wait for
+    /// the next good one, or never come if the search keeps failing.
     func feedbackIsAnnouncedFromList(_ status: PullRequestStatus) -> Bool {
         switch status.need {
         case .changesRequested, .comments: break
         default: return false
         }
-        guard !pullRequestList.syncedAt.isEmpty else { return false }
+        // a list that failed to refresh keeps its last pull requests but sees
+        // no new feedback, so the ticket's own notification has to say it
+        guard !pullRequestList.syncedAt.isEmpty, pullRequestList.error.isEmpty else { return false }
         let listed = Set(pullRequestList.mine.map(\.pr.url))
         return !status.open.isEmpty && status.open.allSatisfy { listed.contains($0.url) }
     }

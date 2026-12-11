@@ -425,6 +425,18 @@ pull_json RepoA 7 $head6 NONE
 check "a pull request from outside the repository's team is refused" \
   '[[ "$($ENGINE review acme/RepoA#7 2>&1)" == *"REVIEW_ANY_AUTHOR"* && $(jq -r "has(\"rv_acme_RepoA-7\")" $STATE/reviews.json) == false ]]'
 check "a target that is not a pull request is refused" '! $ENGINE review "../etc#1" >/dev/null 2>&1'
+# a pull request that plants a link where handzoff writes: the ticket's folder
+# (rsync --delete would empty the target) and the brief, in another case
+mkdir -p $T/victim && print keep >$T/victim/precious
+ln -s $T/victim $T/their-RepoA/TST-9 && ln -s $T/victim/precious $T/their-RepoA/RV_ACME_REPOA-9-pr.md
+git -C $T/their-RepoA add -A
+git -C $T/their-RepoA -c user.name=a -c user.email=a@a commit -q -m "links"
+git -C $T/their-RepoA push -q origin HEAD:refs/pull/9/head 2>/dev/null
+pull_json RepoA 9 $(git -C $T/their-RepoA rev-parse HEAD) MEMBER
+git -C $T/their-RepoA reset -q --hard HEAD~1
+check "a pull request with links where handzoff writes its files is refused, and nothing is written through them" \
+  '[[ "$($ENGINE review acme/RepoA#9 2>&1)" == *"symbolic links"*"RV_ACME_REPOA-9-pr.md"*"TST-9"* \
+      && "$(<$T/victim/precious)" == keep && $(ls $T/victim) == precious && $(jq -r "has(\"rv_acme_RepoA-9\")" $STATE/reviews.json) == false ]]'
 head8=$(their_pull Other 8 other.txt); pull_json Other 8 $head8 COLLABORATOR
 OV=rv_acme_Other-8 OVW=$HOME/.local/share/handzoff/repos/acme__Other/.worktrees/rv_acme_Other-8
 $ENGINE review https://github.com/acme/Other/pull/8 >/dev/null 2>&1; code=$(wait_exit $OV)
