@@ -202,7 +202,9 @@ struct PullRequestRow: View {
     private var showsDraft: Bool { listed.pr.draft && state != .draft }
 
     var body: some View {
-        HStack(spacing: 8) {
+        // No stack spacing: collapsed buttons would still cost a gap each and
+        // leave dead room at the right. Each shown element brings its own.
+        HStack(spacing: 0) {
             Capsule()
                 .fill(state.color)
                 .frame(width: 3, height: 28)
@@ -212,6 +214,7 @@ struct PullRequestRow: View {
                 .foregroundStyle(state.color)
                 .frame(width: 18, height: 18)
                 .help(state.label)
+                .padding(.leading, 8)
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 0) {
                     Text(listed.reference)
@@ -313,6 +316,7 @@ struct PullRequestRow: View {
                         .onDisappear { LabelBubble.shared.hide(owner: listed.id) }
                 }
             }
+            .padding(.leading, 8)
             Spacer(minLength: 0)
             // Start a review, or see that one runs. In the tree on every row,
             // collapsed while hidden, so age, findings and labels keep the
@@ -325,6 +329,7 @@ struct PullRequestRow: View {
                 .help(review.buttonHelp)
                 .disabled(!review.offersStart)
                 .opacity(showsReviewButton ? 1 : 0)
+                .padding(.leading, 8)
                 .frame(width: showsReviewButton ? nil : 0)
                 .clipped()
             // Approve: asks first, then submits. Collapsed like the review button.
@@ -336,6 +341,7 @@ struct PullRequestRow: View {
                 .help(approving ? "Approving…" : "Approve this pull request on GitHub")
                 .disabled(approving || !offersApproval)
                 .opacity(showsApproveButton ? 1 : 0)
+                .padding(.leading, 8)
                 .frame(width: showsApproveButton ? nil : 0)
                 .clipped()
         }
