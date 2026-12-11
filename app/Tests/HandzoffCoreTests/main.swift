@@ -637,15 +637,17 @@ func testContractFixtures() {
                "repository by name and with its owner")
     checkEqual(list.mine.first.map { [$0.additions, $0.deletions, $0.files] }, [10, 2, 3], "size")
     checkEqual(list.mine.map(\.ownState), [.failingChecks, .draft, .waitingForReview], "own states")
-    checkEqual(list.review.map(\.pr.number), [31, 32, 36, 33, 34, 35],
+    checkEqual(list.review.map(\.pr.number), [31, 32, 36, 37, 33, 34, 35],
                "requested first; a pull request both requested and reviewed is listed once")
     checkEqual(list.review.map(\.reviewState),
-               [.reviewRequested, .reviewAgain, .reviewRequested, .waitingOnAuthor, .updated, .approved],
-               "review states")
+               [.reviewRequested, .reviewAgain, .reviewRequested, .draftReview, .waitingOnAuthor, .updated, .approved],
+               "review states; the user's pending review comes from the forge's pending reviews")
+    checkEqual(list.review.filter(\.offersApproval).map(\.pr.number), [31, 32, 36, 34],
+               "approve: requested and updated, not over the user's pending review")
     checkEqual(list.review.first { $0.pr.number == 36 }.map { "\($0.association) \($0.fork)" }, "none true",
                "an outsider's pull request from a fork is marked")
     checkEqual(list.review.first { $0.pr.number == 31 }?.updatedAt, "2026-01-02T03:04:05Z", "update time")
-    checkEqual(list.needsYouCount, 5, "failing checks, three requests and one update need the user")
+    checkEqual(list.needsYouCount, 6, "failing checks, three requests, a pending review and one update need the user")
     check(list.review.allSatisfy { !$0.isPrivate }, "a public repository is not private")
     let titled = list.mine.first { $0.pr.number == 23 }
     checkEqual(titled.map { [$0.lastReviewBy, $0.lastReviewState, $0.lastReviewAt] },
@@ -663,7 +665,7 @@ func testContractFixtures() {
           && PullRequestLabel("x").rgb == nil, "a colour that cannot be read is none")
     checkEqual(ListedPullRequest(PullRequest(repo: "web", number: 1), repository: "acme/web",
                                  labels: [PullRequestLabel("bug")]).labelList, "Label: bug", "one label")
-    checkEqual(list.review.filter { $0.agentMayReview(anyAuthor: false) }.map(\.pr.number), [31, 32, 33, 34, 35],
+    checkEqual(list.review.filter { $0.agentMayReview(anyAuthor: false) }.map(\.pr.number), [31, 32, 37, 33, 34, 35],
                "an agent may read members' pull requests, not an outsider's")
 
     // reviews.json: agent reviews, started and finished
@@ -1033,7 +1035,8 @@ func testPullRequestList() {
     check(approvable(.changesRequested), "approve: and a push since the user's review")
     check(!approvable(draft: true, requested: true), "approve: never a draft")
     check(!approvable(requested: true, .pending), "approve: not over the user's unsubmitted review")
-    check(!approvable(.approved), "approve: not once approved")
+    check(!approvable(.approved, head: true), "approve: not once the head is approved")
+    check(approvable(.approved), "approve: again once the author pushed over the approval")
     check(!approvable(.commented, head: true), "approve: not while waiting on the author")
     check(ListedState.reviewRequested.needsYou && ListedState.updated.needsYou && ListedState.failingChecks.needsYou,
           "requests, updates and failures need the user")

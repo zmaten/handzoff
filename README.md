@@ -320,6 +320,13 @@ edit it, choose approve or request changes, and submit. Nothing reaches the
 author before that. **Copy as Markdown** gives you the same findings as text
 instead. `DRY_RUN=1 handzoff review-post KEY` prints the review it would post.
 
+When you have read enough yourself, hover the row and click the green
+checkmark, or choose **Approve…** from its menu. After you confirm, the
+approval is submitted on GitHub at once, for the commit the row shows. It is
+refused when the author pushed since or when you have a draft review there. A
+row you approved offers it again after the author pushes. On the command line:
+`handzoff approve OWNER/REPO#NUMBER HEAD`.
+
 | Row shows | Meaning |
 |---|---|
 | "Agent is reviewing" | The agent is reading; the pull request was fetched first |
