@@ -14,6 +14,25 @@ agent on it in three phases you start with one click: **Analyze**,
 which failed, and which are waiting for you — to review a change or to answer
 a question the agent stopped on.
 
+What makes it safe to leave running:
+
+- **Agents cannot write outside their ticket.** Each one runs in the macOS
+  sandbox: it can read your code, but its writes are confined to the ticket's
+  worktrees and a short list of cache and temp directories
+  ([details](#what-agents-can-touch)).
+- **Agents never push.** Nothing is committed or pushed until you click
+  "Open draft pull request", and the pull request opens as a draft.
+- **An agent asks instead of guessing.** When it reaches a decision that is
+  yours, it stops and the question lands in your Inbox.
+- **Any model.** Agents run on OpenCode, so Claude, OpenAI or any other
+  provider you connect.
+- **All of it is local.** A zsh script and a native menu bar app: no server,
+  no account, no telemetry. Your Jira token stays in a file only you can read.
+
+Want a look before setting anything up? Once it is [installed](#install),
+`handzoff demo` opens the app on a made-up board and walks one ticket from new
+to merged, with no Jira, no OpenCode and no config.
+
 <p align="center">
   <img src="docs/screenshots/demo.gif" alt="One ticket from new to merged: analyzed, implemented, a question answered, tested, published as a draft pull request, approved and merged, while two other tickets run beside it" width="600">
 </p>
@@ -313,7 +332,9 @@ Paths must not contain spaces.
 The screenshots above come from `app/screenshots.sh`: it renders the panel on a
 made-up board (`HANDZOFF_DEMO=1`), so no real ticket ever shows up in them.
 The animated demo comes from `app/demo.sh` (needs `ffmpeg`), which walks one
-made-up ticket through every step the same way.
+made-up ticket through every step the same way; `handzoff demo` shows the same
+steps in the app. `docs/social-preview.png`, the card a link to the repository
+unfolds into, comes from `app/Screenshots/social.swift`.
 
 `AGENTS.md` has the architecture notes and the pitfalls already hit once.
 
