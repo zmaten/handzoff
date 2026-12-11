@@ -290,6 +290,37 @@ struct PullRequestRow: View {
                     .help(outdated ? "The agent's findings, from before the author's last push"
                                    : "Show what the agent found")
                     .rowActionShown(findings != nil)
+                    // The row's actions sit on the title line too: under the
+                    // pointer they push the title, never the age or the labels.
+                    // The line keeps its height; the buttons' hover box overhangs.
+                    HStack(spacing: 0) {
+                        // Start a review, or see that one runs. In the tree on every row,
+                        // collapsed while hidden.
+                        Button(action: onReview) { Image(systemName: review.symbol) }
+                            .buttonStyle(.plain)
+                            .font(.system(size: RowActionStyle.iconSize))
+                            .foregroundStyle(review.isBusy ? Color.secondary : Color.primary)
+                            .rowActionHover(tint: .primary, focused: focus == .review)
+                            .help(review.buttonHelp)
+                            .disabled(!review.offersStart)
+                            .opacity(showsReviewButton ? 1 : 0)
+                            .padding(.leading, 8)
+                            .frame(width: showsReviewButton ? nil : 0)
+                            .clipped()
+                        // Approve: asks first, then submits. Collapsed like the review button.
+                        Button(action: onApprove) { Image(systemName: approving ? "ellipsis" : "checkmark.circle") }
+                            .buttonStyle(.plain)
+                            .font(.system(size: RowActionStyle.iconSize))
+                            .foregroundStyle(approving ? Color.secondary : Color.green)
+                            .rowActionHover(tint: .green, focused: focus == .approve)
+                            .help(approving ? "Approving…" : "Approve this pull request on GitHub")
+                            .disabled(approving || !offersApproval)
+                            .opacity(showsApproveButton ? 1 : 0)
+                            .padding(.leading, 8)
+                            .frame(width: showsApproveButton ? nil : 0)
+                            .clipped()
+                    }
+                    .frame(height: 0)
                 }
                 HStack(spacing: 0) {
                     // a space keeps the line when there is nothing to say: rows stay one height
@@ -318,32 +349,6 @@ struct PullRequestRow: View {
             }
             .padding(.leading, 8)
             Spacer(minLength: 0)
-            // Start a review, or see that one runs. In the tree on every row,
-            // collapsed while hidden, so age, findings and labels keep the
-            // right edge of rows that offer no review.
-            Button(action: onReview) { Image(systemName: review.symbol) }
-                .buttonStyle(.plain)
-                .font(.system(size: RowActionStyle.iconSize))
-                .foregroundStyle(review.isBusy ? Color.secondary : Color.primary)
-                .rowActionHover(tint: .primary, focused: focus == .review)
-                .help(review.buttonHelp)
-                .disabled(!review.offersStart)
-                .opacity(showsReviewButton ? 1 : 0)
-                .padding(.leading, 8)
-                .frame(width: showsReviewButton ? nil : 0)
-                .clipped()
-            // Approve: asks first, then submits. Collapsed like the review button.
-            Button(action: onApprove) { Image(systemName: approving ? "ellipsis" : "checkmark.circle") }
-                .buttonStyle(.plain)
-                .font(.system(size: RowActionStyle.iconSize))
-                .foregroundStyle(approving ? Color.secondary : Color.green)
-                .rowActionHover(tint: .green, focused: focus == .approve)
-                .help(approving ? "Approving…" : "Approve this pull request on GitHub")
-                .disabled(approving || !offersApproval)
-                .opacity(showsApproveButton ? 1 : 0)
-                .padding(.leading, 8)
-                .frame(width: showsApproveButton ? nil : 0)
-                .clipped()
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
