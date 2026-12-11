@@ -16,6 +16,8 @@ public struct ListedPullRequest: Decodable, Equatable, Identifiable, Sendable {
     public let pr: PullRequest
     /// "owner/name": unlike `pr.repo`, unique across the forge.
     public let repository: String
+    /// Only people the repository lets in can see it, or open a pull request.
+    public let isPrivate: Bool
     public let author: String
     /// How the author relates to the repository ("member", "contributor",
     /// "none", …), in the forge's words.
@@ -40,8 +42,9 @@ public struct ListedPullRequest: Decodable, Equatable, Identifiable, Sendable {
     public init(_ pr: PullRequest, repository: String, author: String = "", association: String = "member",
                 fork: Bool = false, updatedAt: String = "", additions: Int = 0, deletions: Int = 0,
                 files: Int = 0, ticket: String = "", requested: Bool = false, reviewed: Reviewed = .none,
-                reviewedHead: Bool = false) {
+                reviewedHead: Bool = false, isPrivate: Bool = false) {
         self.pr = pr; self.repository = repository; self.author = author; self.association = association
+        self.isPrivate = isPrivate
         self.fork = fork; self.updatedAt = updatedAt; self.additions = additions; self.deletions = deletions
         self.files = files; self.ticket = ticket; self.requested = requested; self.reviewed = reviewed
         self.reviewedHead = reviewedHead
@@ -50,6 +53,7 @@ public struct ListedPullRequest: Decodable, Equatable, Identifiable, Sendable {
     enum CodingKeys: String, CodingKey {
         case repository, author, association, fork, updatedAt, additions, deletions, files, ticket
         case requested, reviewed, reviewedHead
+        case isPrivate = "private"
     }
 
     /// As with `PullRequest`, a field a newer engine adds or changes reads as
@@ -61,6 +65,7 @@ public struct ListedPullRequest: Decodable, Equatable, Identifiable, Sendable {
         func number(_ key: CodingKeys) -> Int { (try? c.decode(Int.self, forKey: key)) ?? 0 }
         func flag(_ key: CodingKeys) -> Bool { (try? c.decode(Bool.self, forKey: key)) ?? false }
         repository = text(.repository).isEmpty ? pr.repo : text(.repository)
+        isPrivate = flag(.isPrivate)
         author = text(.author)
         association = text(.association)
         fork = flag(.fork)

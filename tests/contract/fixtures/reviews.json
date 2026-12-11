@@ -1,0 +1,77 @@
+{
+  "rv_acme_web-31": {
+    "author": "alice",
+    "base": "main",
+    "cached": false,
+    "checkout": "/src/web",
+    "findings": null,
+    "head": "0123abc",
+    "number": 31,
+    "repo": "web",
+    "repository": "acme/web",
+    "startedAt": "",
+    "ticket": "ABC-31",
+    "title": "ABC-31 Login \"redirect\"",
+    "url": "https://github.com/acme/web/pull/31",
+    "worktree": "/src/web/.worktrees/rv_acme_web-31"
+  },
+  "rv_acme_web-32": {
+    "author": "alice",
+    "base": "main",
+    "cached": true,
+    "checkout": "$HANDZOFF_HOME/repos/acme__web",
+    "findings": {
+      "comments": [
+        {
+          "body": "Off by one: `<` drops the \"last\" page.",
+          "line": 42,
+          "path": "src/page.ts",
+          "severity": "blocker"
+        },
+        {
+          "body": "Typo.",
+          "line": 0,
+          "path": "README.md",
+          "severity": "minor"
+        }
+      ],
+      "finishedAt": "",
+      "head": "0000old",
+      "model": "acme/model",
+      "summary": "Paging skips the last page.",
+      "verdict": "request_changes"
+    },
+    "head": "0000old",
+    "number": 32,
+    "repo": "web",
+    "repository": "acme/web",
+    "startedAt": "",
+    "ticket": "",
+    "title": "Paging",
+    "url": "https://github.com/acme/web/pull/32",
+    "worktree": "$HANDZOFF_HOME/repos/acme__web/.worktrees/rv_acme_web-32"
+  },
+  "rv_acme_web-35": {
+    "author": "bob",
+    "base": "main",
+    "cached": false,
+    "checkout": "/src/web",
+    "findings": {
+      "comments": [],
+      "finishedAt": "",
+      "head": "0123abc",
+      "model": "acme/model",
+      "summary": "Small and correct.",
+      "verdict": "approve"
+    },
+    "head": "0123abc",
+    "number": 35,
+    "repo": "web",
+    "repository": "acme/web",
+    "startedAt": "",
+    "ticket": "ABC-35",
+    "title": "Cache",
+    "url": "https://github.com/acme/web/pull/35",
+    "worktree": "/src/web/.worktrees/rv_acme_web-35"
+  }
+}

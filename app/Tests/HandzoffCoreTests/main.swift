@@ -261,6 +261,7 @@ testContractFixtures()
 testSVGPath()
 testPullRequests()
 testPullRequestList()
+testReviews()
 testPanelNavigation()
 
 print("== \(T.passed) passed, \(T.failures) failed ==")
@@ -645,6 +646,32 @@ func testContractFixtures() {
                "an outsider's pull request from a fork is marked")
     checkEqual(list.review.first { $0.pr.number == 31 }?.updatedAt, "2026-01-02T03:04:05Z", "update time")
     checkEqual(list.needsYouCount, 5, "failing checks, three requests and one update need the user")
+    check(list.review.allSatisfy { !$0.isPrivate }, "a public repository is not private")
+    checkEqual(list.review.filter { $0.agentMayReview(anyAuthor: false) }.map(\.pr.number), [31, 32, 33, 34, 35],
+               "an agent may read members' pull requests, not an outsider's")
+
+    // reviews.json: agent reviews, started and finished
+    let reviews = ReviewsFile.load(from: dir)
+    checkEqual(reviews.entries.keys.sorted(), ["rv_acme_web-31", "rv_acme_web-32", "rv_acme_web-35"], "review keys")
+    let started = reviews.entries["rv_acme_web-31"]
+    checkEqual(started.map { [$0.repository, "\($0.number)", $0.author, $0.ticket, $0.head, $0.worktree] },
+               ["acme/web", "31", "alice", "ABC-31", "0123abc", "/src/web/.worktrees/rv_acme_web-31"],
+               "a started review")
+    checkEqual(started?.title, #"ABC-31 Login "redirect""#, "review title survives escaping")
+    check(started?.findings == nil && started?.cached == false, "no findings yet, in the user's checkout")
+    let found = reviews.entries["rv_acme_web-32"]
+    check(found?.cached == true, "a review in a clone handzoff keeps")
+    checkEqual(found?.findings.map { [$0.verdict.rawValue, $0.summary, $0.head, $0.model] },
+               ["request_changes", "Paging skips the last page.", "0000old", "acme/model"], "findings header")
+    checkEqual(found?.findings?.comments.map { "\($0.location) \($0.severity.rawValue)" },
+               ["src/page.ts:42 blocker", "README.md minor"],
+               "comments: a severity the engine did not know reads as minor, a line that is no number as none")
+    checkEqual(found?.findings?.comments.first?.body, #"Off by one: `<` drops the "last" page."#, "comment text")
+    checkEqual(reviews.entries["rv_acme_web-35"]?.findings.map { "\($0.verdict.rawValue) \($0.comments.count)" },
+               "approve 0", "an approval without comments")
+    checkEqual(reviews.review(of: "ACME/Web", number: 32)?.key, "rv_acme_web-32",
+               "a pull request finds its review whatever the case of its name")
+    check(reviews.review(of: "acme/web", number: 99) == nil, "no review, no key")
 
     // script-status.json
     let statusData = FileManager.default.contents(atPath: dir + "/script-status.json") ?? Data()
@@ -1060,4 +1087,104 @@ func testPanelNavigation() {
     checkEqual(GlobalShortcut.controlOption.carbonModifiers, 0x1800, "control + option")
     checkEqual(GlobalShortcut.hyper.carbonModifiers, 0x1B00, "all four modifiers")
     checkEqual(Set(GlobalShortcut.allCases.map(\.label)).count, GlobalShortcut.allCases.count, "distinct labels")
+}
+
+// ---- Agent reviews of other people's pull requests ----
+func testReviews() {
+    let findings = ReviewFindings(
+        verdict: .requestChanges, summary: "Breaks paging.",
+        comments: [
+            .init(path: "b.ts", line: 9, severity: .minor, body: "second file"),
+            .init(path: "a b/c.ts", line: 40, severity: .major, body: "later line"),
+            .init(path: "a b/c.ts", line: 4, severity: .blocker, body: "earlier line"),
+            .init(path: "", severity: .nit, body: "about the whole change"),
+        ], head: "abc")
+    let record = ReviewRecord(repository: "acme/web", number: 12, url: "https://github.com/acme/web/pull/12",
+                              title: "Paging", findings: findings)
+    let started = ReviewRecord(repository: "acme/web", number: 12)
+    func state(_ record: ReviewRecord?, entry: AgentEntry? = nil, live: Bool = false, pending: Bool = false,
+               head: String = "abc") -> AgentReview {
+        AgentReview.state(record: record, entry: entry, live: live, pending: pending, head: head)
+    }
+    checkEqual(state(nil), AgentReview.none, "no record, no review")
+    checkEqual(state(nil, pending: true), .starting, "a click shows before the engine has a record")
+    checkEqual(state(record, pending: true), .starting, "a second review starts over the old findings")
+    checkEqual(state(started, live: true), .running, "a live agent is reviewing")
+    checkEqual(state(record, live: true), .running, "a live agent outranks findings of an earlier run")
+    checkEqual(state(record), .ready(findings, outdated: false), "findings for the current head")
+    checkEqual(state(record, head: "def"), .ready(findings, outdated: true), "the author pushed since")
+    checkEqual(state(record, head: ""), .ready(findings, outdated: false), "an unknown head does not age findings")
+    checkEqual(state(started, entry: AgentEntry(pid: 1, exit: 1, files: 0, mode: "review", errorPhase: .review,
+                                                errorMessage: "no findings file")),
+               .failed("no findings file"), "a failed run says why")
+    check({ if case .failed = state(started) { return true } else { return false } }(),
+          "a record without findings or an agent did not finish")
+
+    check(AgentReview.none.offersStart && AgentReview.failed("x").offersStart, "start, or start again after a failure")
+    check(!AgentReview.running.offersStart && !AgentReview.starting.offersStart, "not while one runs")
+    check(!state(record).offersStart && state(record, head: "def").offersStart,
+          "current findings need no second run; outdated ones do")
+    checkEqual(AgentReview.running.label, "Agent is reviewing", "running label")
+    checkEqual([state(record).label, state(record, head: "def").label], [nil, nil],
+               "findings speak through their chip")
+
+    checkEqual(findings.countLabel, "4 findings", "count")
+    checkEqual(ReviewFindings(comments: [.init(path: "a", body: "x")]).countLabel, "1 finding", "singular")
+    checkEqual(ReviewFindings().countLabel, "No findings", "none")
+    checkEqual(findings.worst, .blocker, "the worst severity leads")
+    checkEqual(ReviewFindings().worst, nil, "no findings, no severity")
+    checkEqual(findings.byFile.map(\.path), ["b.ts", "a b/c.ts", ""], "files in the order the agent named them")
+    checkEqual(findings.byFile[1].comments.map(\.line), [4, 40], "a file's findings by line")
+    checkEqual(findings.comments.map(\.location), ["b.ts:9", "a b/c.ts:40", "a b/c.ts:4", "General"], "locations")
+
+    checkEqual(record.address(of: findings.comments[1]),
+               "https://github.com/acme/web/blob/abc/a%20b/c.ts#L40", "a finding's line at the reviewed commit")
+    checkEqual(record.address(of: findings.comments[3]), nil, "a general finding has no line to open")
+    checkEqual(started.address(of: findings.comments[0]), nil, "no address without findings")
+    checkEqual(record.target, "acme/web#12", "the engine's name for the pull request")
+    checkEqual(record.markdown, """
+    **Request changes**
+
+    Breaks paging.
+
+    ### b.ts
+
+    - (line 9, minor) second file
+
+    ### a b/c.ts
+
+    - (line 4, blocker) earlier line
+    - (line 40, major) later line
+
+    ### General
+
+    - (nit) about the whole change
+
+    """, "findings as text for the forge")
+    checkEqual(started.markdown, "", "nothing to copy before the agent is done")
+
+    check(ReviewKey.isReview("rv_acme_web-12") && !ReviewKey.isReview("RV-12") && !ReviewKey.isReview("ABC-1"),
+          "review keys are told from ticket keys")
+    check(ReviewsFile.load(from: "/nonexistent").entries.isEmpty, "a missing file holds no reviews")
+
+    func listed(_ association: String, isPrivate: Bool = false) -> ListedPullRequest {
+        ListedPullRequest(PullRequest(repo: "web", number: 1), repository: "acme/web", association: association,
+                          isPrivate: isPrivate)
+    }
+    check(listed("member").agentMayReview(anyAuthor: false) && listed("owner").agentMayReview(anyAuthor: false)
+          && listed("collaborator").agentMayReview(anyAuthor: false), "the repository's team may be reviewed")
+    check(!listed("contributor").agentMayReview(anyAuthor: false) && !listed("none").agentMayReview(anyAuthor: false),
+          "an outsider's pull request is not handed to an agent")
+    check(listed("none", isPrivate: true).agentMayReview(anyAuthor: false), "anyone in a private repository was let in")
+    check(listed("none").agentMayReview(anyAuthor: true), "the user can allow every author")
+
+    // a phase this app has no name for must not cost it the other agents
+    let dir = NSTemporaryDirectory() + "handzoff-reviews-\(UUID().uuidString)"
+    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(atPath: dir) }
+    try? #"{"rv_a_b-1":{"pid":1,"exit":1,"files":0,"mode":"review","errorPhase":"review","errorMessage":"x"},"ABC-1":{"pid":2,"exit":1,"files":0,"errorPhase":"from-the-future"}}"#
+        .write(toFile: dir + "/agents.json", atomically: true, encoding: .utf8)
+    let agents = AgentsFile.load(from: dir).entries
+    checkEqual(agents["rv_a_b-1"]?.errorPhase, .review, "a failed review names its phase")
+    check(agents.count == 2 && agents["ABC-1"]?.errorPhase == nil, "an unknown phase reads as none")
 }

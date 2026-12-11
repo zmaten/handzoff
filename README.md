@@ -293,6 +293,29 @@ again, or when the author pushed after your last review. Click a row to open
 the pull request in the browser, or its ticket chip to find the ticket in the
 panel. Narrow the lists with `PR_LIST_FILTER`, for example `org:acme`.
 
+A pull request waiting for your review can go to an agent first: hover its row
+and click the sparkles button, or run `handzoff review OWNER/REPO#NUMBER`. The
+agent reads the pull request at its head commit, with the Jira ticket it names
+when there is one, and writes down what it finds. The row then shows a chip
+with the number of findings; click it for the verdict, the summary and each
+finding with its file and line. **Copy as Markdown** takes them to your own
+review. Nothing is posted to GitHub.
+
+| Row shows | Meaning |
+|---|---|
+| "Agent is reviewing" | The agent is reading; the pull request was fetched first |
+| A chip, "3 findings" | The review is done; red for a blocker, orange for a major finding |
+| A dimmed chip with a clock | The author pushed since; hover the row to review again |
+| "Agent review failed" | Hover the row for the reason, click the button to try again |
+
+The agent works in a checkout of its own, next to the ticket worktrees of your
+clone of the repository. For a repository you have not cloned, Handzoff keeps
+a clone under `~/.local/share/handzoff/repos`. The review is removed once the
+pull request is merged or closed; **Discard** in the findings removes it
+sooner. Pull requests by authors outside the repository's team are not handed
+to an agent, because an agent reads and may run what a pull request contains;
+`REVIEW_ANY_AUTHOR=1` in `config.env` lifts that.
+
 For tests against running services, set `TEST_STACK_UP` and `TEST_STACK_DOWN`
 in `config.env`. Handzoff starts the stack before each test run, on a port of
 its own per ticket, tells the agent where it is, and takes it down afterwards.

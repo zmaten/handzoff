@@ -87,6 +87,9 @@ public struct Config: Sendable {
     public var testPrompt = ""
     /// New pull requests open as drafts (`PR_DRAFT`, on unless set to 0).
     public var pullRequestDraft = true
+    /// Agents may review pull requests of authors outside the repository's
+    /// team (`REVIEW_ANY_AUTHOR=1`); off unless asked for.
+    public var reviewAnyAuthor = false
     /// Path to the credentials .env (AGENT_MODEL is persisted there).
     public var credsFile = ""
     /// What `config.env` alone says for each overridable setting — the value
@@ -133,6 +136,7 @@ public struct Config: Sendable {
         c.jql = values["UI_JQL"] ?? values["JQL"] ?? ""
         c.agentModel = values["AGENT_MODEL"] ?? ""
         c.pullRequestDraft = values["PR_DRAFT"] != "0"
+        c.reviewAnyAuthor = values["REVIEW_ANY_AUTHOR"] == "1"
 
         let configText = (try? String(contentsOfFile: configPath, encoding: .utf8)) ?? ""
         var base: [EngineOverride: String] = [

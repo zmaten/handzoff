@@ -30,7 +30,8 @@ functionality straight to `main`.
 | Data | Location (override) |
 |---|---|
 | Config | `~/.config/handzoff/config.env` (`HANDZOFF_CONFIG`) |
-| State: `agents.json` as `{KEY: {pid, exit, files}}`, `sessions.json`, `prs.json` as `{KEY: [pull request per repo]}`, `pr-list.json` as `{mine: [...], review: [...]}`, `stack-ports`, `ui_*` | `~/.local/share/handzoff/state` (`HANDZOFF_HOME`, `HANDZOFF_STATE`) |
+| State: `agents.json` as `{KEY: {pid, exit, files}}`, `sessions.json`, `prs.json` as `{KEY: [pull request per repo]}`, `pr-list.json` as `{mine: [...], review: [...]}`, `reviews.json` as `{REVIEW-KEY: {pull request, findings}}`, `stack-ports`, `ui_*` | `~/.local/share/handzoff/state` (`HANDZOFF_HOME`, `HANDZOFF_STATE`) |
+| Clones for reviews of repositories the user has no checkout of; Jira tickets downloaded for reviews | `~/.local/share/handzoff/repos`, `~/.local/share/handzoff/review-context` |
 | Isolated OpenCode session store | `~/.local/share/handzoff/opencode` |
 | Ticket context | `$WORKSPACE_ROOT/.jira-context` (`HANDZOFF_CONTEXT_DIR`, `state/ui_context`) |
 | jarkdown working dir (its `.env` with the Jira token, mode 600) | `~/.local/share/handzoff/jarkdown` |
@@ -83,6 +84,27 @@ Architecture rules worth keeping:
   comes from comparing the reviewed commit with the head (`reviewedHead`), not
   from the request. Only the user's own pull requests ask for review threads:
   the forge bills each thread as a lookup.
+- **An agent review is a ticket run with another key.** `handzoff review
+  OWNER/REPO#N` (`cmd_review`) runs under a key shaped like a ticket key
+  (`rv_acme_web-12`, lower case, so no Jira key collides) and `repos_for`
+  resolves it to the checkout recorded in `state/reviews.json`. Everything
+  keyed by ticket then works unchanged: `spawn_agent`, sessions, `pause`,
+  `tui`; `rm-worktrees` discards the review. The worktree is detached at
+  `refs/handzoff/review/<key>`, fetched from `pull/N/head`, in the user's clone
+  (`review_own_clone`: a mapped repository or one under the workspace root
+  whose origin matches), else in a blobless clone under `repos/`. A blobless
+  clone fetches file contents on first read and the sandbox forbids that, so
+  the diff is read once before the agent starts. The agent writes
+  `<key>-findings.json`; `review_findings` normalises it into `reviews.json`
+  and the app never reads the agent's file. The linked Jira ticket is
+  downloaded to `review-context/`, never to `CONTEXT_DIR`, where every folder
+  is a ticket `handzoff run` starts work on. Refused unless the repository is
+  private or the author belongs to it (`REVIEW_ANY_AUTHOR=1` lifts that): the
+  worktree is the author's, including its `AGENTS.md` and `opencode.json`.
+  Nothing is posted to the forge. In the app a review key must stay out of
+  everything that asks Jira (`ReviewKey.isReview`); `AgentReview.state`
+  (`HandzoffCore/Reviews.swift`) turns record, agent entry and the pull
+  request's head into what the row shows.
 - **The keyboard reads the list, it does not own one.** Keys in the panel come
   from a local event monitor (`PanelKeyboard`), not SwiftUI focus: rows are not
   focusable, and the search field keeps every key it needs for typing.
@@ -248,6 +270,15 @@ DONE:
   a row opens the pull request, its chip finds the ticket; a new review request
   is announced. `PR_LIST_FILTER` narrows the search (config.env only).
 
+- ✅ PRs tab, agent review: `handzoff review OWNER/REPO#N` → `state/reviews.json`;
+  a row to review has a sparkles button, a chip with the findings count once
+  the agent is done, and a sheet with verdict, summary and findings by file
+  ("Copy as Markdown" hands them to the user's own review). Findings from
+  before the author's last push are marked and offer a new run. A review is
+  discarded when its pull request closes (`reviews_cleanup`, after `pr-list`).
+  `REVIEW_PROMPT`, `REVIEW_ANY_AUTHOR` (config.env only).
+  `HANDZOFF_SNAPSHOT_SHEET_KEY=rv_acme_api-13` renders the findings sheet.
+
 - ✅ Keyboard: `⌃⌥H` (Settings → Keyboard) shows and hides the panel; arrows
   walk search → tabs → rows → a row's actions, Return runs the selection,
   `⌘1`–`⌘4` switch tabs, Escape clears the search and then closes. The
@@ -255,17 +286,14 @@ DONE:
   puts it in the snapshot.
 
 BACKLOG:
-- PRs tab, agent-assisted review (decided 2026-12-11): a review key shaped like
-  a ticket key plus `state/reviews.json`, with `repos_for` resolving it, so the
-  agent machinery is reused; a detached worktree from `pull/N/head` in the
-  user's clone, else in a blobless clone handzoff keeps under its data dir;
-  the linked Jira ticket as context; findings as JSON with a fixed shape,
-  shown in a sheet; posted on a click as a pending review the user finishes on
-  GitHub (comments on lines outside the diff move to the review body, or the
-  forge rejects the whole review); re-review of the new range after a push;
-  offered for members and collaborators by default, pull request text treated
-  as data. Then: adopting an own pull request without a ticket, the filter in
-  the Settings sheet, Raycast.
+- PRs tab, agent review, next steps (decided 2026-12-11): post the findings on
+  a click as a pending review the user finishes on GitHub (comments on lines
+  outside the diff move to the review body, or the forge rejects the whole
+  review; one pending review per user and pull request); after a push, review
+  only the new range in the same session instead of starting over; let the
+  user drop single findings before posting. Then: adopting an own pull request
+  without a ticket, the filter and the review settings in the Settings sheet,
+  Raycast.
 - Pull requests, next steps: post the agent's reply notes to the review
   threads; rebase on conflicts; opt-in automatic fix rounds with a cap; the PR
   settings in the Settings sheet

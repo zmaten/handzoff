@@ -41,7 +41,7 @@ extension Store {
         waitingAgents = ["WEB-398"]
         needsReviewKeys = ["API-231"]
         pausedAgents = ["WEB-405"]
-        activeAgents = calm ? [] : ["API-240", "WEB-417", "API-236"]
+        activeAgents = calm ? [] : ["API-240", "WEB-417", "API-236", "rv_acme_api-102"]
         inconclusiveAgents = []
         newKeys = ["WEB-420"]
         pullRequests = PullRequestsFile(entries: [
@@ -50,6 +50,11 @@ extension Store {
         ])
         unpublishedKeys = []
         pullRequestList = Self.demoPullRequestList()
+        reviews = Self.demoReviews(running: !calm)
+        if !calm {
+            agentStates.entries["rv_acme_api-102"] = entry("review")
+            logTails["rv_acme_api-102"] = "reading src/search/cache.ts"
+        }
 
         let archived = [
             Ticket(key: "WEB-377", summary: "Broken avatar upload on Safari", status: "Done", statusCategory: "Done"),
@@ -73,6 +78,36 @@ extension Store {
         lastRefresh = Date()
     }
 
+    /// Agent reviews on the made-up PRs tab: one with findings, one that the
+    /// lively board shows running.
+    static func demoReviews(running: Bool) -> ReviewsFile {
+        let findings = ReviewFindings(
+            verdict: .requestChanges,
+            summary: "The estimate is computed per cart line and summed, so a cart with two items from one "
+                + "warehouse promises a later date than either item alone. The rest reads well.",
+            comments: [
+                .init(path: "src/cart/estimate.ts", line: 48, severity: .blocker,
+                      body: "Summing the per-line estimates double-counts transit: take the latest date instead."),
+                .init(path: "src/cart/estimate.ts", line: 71, severity: .minor,
+                      body: "`warehouse` can be undefined for digital goods; the lookup then throws."),
+                .init(path: "src/cart/Cart.test.tsx", line: 112, severity: .major,
+                      body: "No test covers a cart with more than one line, which is where the estimate goes wrong."),
+            ],
+            head: "demo", finishedAt: ISO8601DateFormatter().string(from: Date().addingTimeInterval(-1500)),
+            model: "opencode/x-preview-f-free")
+        var reviews = ReviewsFile(entries: [
+            "rv_acme_web-221": ReviewRecord(repository: "acme/web", number: 221,
+                                            title: "Show the delivery estimate in the cart", author: "mira",
+                                            ticket: "WEB-430", head: "demo", findings: findings),
+        ])
+        if running {
+            reviews.entries["rv_acme_api-102"] = ReviewRecord(
+                repository: "acme/api", number: 102, title: "Cache the product search results",
+                author: "jonas", ticket: "API-251", head: "demo")
+        }
+        return reviews
+    }
+
     /// The PRs tab of the made-up board: as fictional as its tickets.
     static func demoPullRequestList() -> PullRequestList {
         func ago(_ hours: Double) -> String {
@@ -85,7 +120,8 @@ extension Store {
                     reviewed: ListedPullRequest.Reviewed = .none, reviewedHead: Bool = false) -> ListedPullRequest {
             ListedPullRequest(
                 PullRequest(repo: String(repository.split(separator: "/").last ?? ""), number: number,
-                            title: title, draft: draft, checks: checks, review: review, threads: threads),
+                            title: title, draft: draft, head: "demo", checks: checks, review: review,
+                            threads: threads),
                 repository: repository, author: author, updatedAt: ago(hours), additions: lines.0,
                 deletions: lines.1, files: files, ticket: ticket, requested: requested, reviewed: reviewed,
                 reviewedHead: reviewedHead)

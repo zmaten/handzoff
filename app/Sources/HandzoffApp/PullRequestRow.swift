@@ -38,6 +38,41 @@ extension ListedState {
     }
 }
 
+/// How an agent's review of a pull request looks in its row.
+extension AgentReview {
+    /// The row's review button: what a click does, or what the agent is at.
+    var symbol: String {
+        switch self {
+        case .none, .failed: return "sparkles"
+        case .starting, .running: return "ellipsis"
+        case .ready: return "arrow.clockwise"
+        }
+    }
+
+    var buttonHelp: String {
+        switch self {
+        case .none: return "Let an agent review this pull request. It reads and reports; nothing is posted."
+        case .starting: return "Fetching the pull request for the agent"
+        case .running: return "An agent is reviewing this pull request"
+        case .failed(let reason): return "The agent review failed: \(reason)\nClick to start it again."
+        case .ready: return "The author pushed since the agent's review. Click to review again."
+        }
+    }
+}
+
+extension ReviewFindings {
+    /// Red for findings that block, orange for ones to weigh, green for none
+    /// worth a comment.
+    var color: Color {
+        switch worst {
+        case .blocker: return .red
+        case .major: return .orange
+        case .minor, .nit: return verdict == .requestChanges ? .orange : .teal
+        case nil: return verdict == .requestChanges ? .orange : .green
+        }
+    }
+}
+
 /// One pull request in the PRs tab. The view tree is the same for every
 /// state: parts a row does not have are collapsed, never removed (inserting
 /// views into rows during layout crashed AttributeGraph).
@@ -53,17 +88,70 @@ struct PullRequestRow: View {
     let onOpen: () -> Void
     let onTicket: () -> Void
     let onCopyLink: () -> Void
-    /// The keyboard cursor, when it is on this row: 0 = the row, 1 = its
-    /// ticket chip.
-    var cursor: Int?
+    /// The agent review of this pull request; `.none` where none was started.
+    var review: AgentReview = .none
+    /// An agent may review this pull request: it is someone else's, by an
+    /// author whose text an agent may read.
+    var offersReview = false
+    /// Why no review is offered, for the menu; empty when one is.
+    var reviewRefusal = ""
+    /// The last line of the reviewing agent's log.
+    var reviewProgress = ""
+    var onReview: () -> Void = {}
+    var onFindings: () -> Void = {}
+    var onReviewLog: () -> Void = {}
+    var onDiscardReview: () -> Void = {}
+    /// What the keyboard cursor is on, when it is on this row.
+    enum Focus { case row, ticket, findings, review }
+    var focus: Focus?
     @UState private var hovering = ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT_HOVER"] == "1"
 
     /// Under the title: what it waits for, then who wrote it and how big it is.
     private var detail: String {
         var parts = [state.label]
         if showsAuthor, !listed.author.isEmpty { parts.append(listed.author) }
-        if !listed.size.isEmpty { parts.append(listed.size) }
+        // a review under way takes the place of the size: the row stays one line
+        if let label = review.label {
+            parts.append(label)
+        } else if !listed.size.isEmpty {
+            parts.append(listed.size)
+        }
         return parts.joined(separator: " · ")
+    }
+
+    private var findings: ReviewFindings? {
+        if case .ready(let findings, _) = review { return findings }
+        return nil
+    }
+
+    private var outdated: Bool {
+        if case .ready(_, true) = review { return true }
+        return false
+    }
+
+    /// The review button shows on rows that offer a review: always while an
+    /// agent is at it or has failed, else under the pointer or the cursor.
+    private var showsReviewButton: Bool {
+        guard offersReview else { return false }
+        switch review {
+        case .starting, .running, .failed: return true
+        case .none: return hovering || focus != nil
+        case .ready(_, let outdated): return outdated && (hovering || focus != nil)
+        }
+    }
+
+    private var detailHelp: String {
+        if review == .running, !reviewProgress.isEmpty { return reviewProgress }
+        if case .failed(let reason) = review { return reason }
+        return ""
+    }
+
+    private var reviewMenuTitle: String {
+        if !reviewRefusal.isEmpty { return reviewRefusal }
+        switch review {
+        case .ready, .failed: return "Review again with an agent"
+        default: return "Review with an agent"
+        }
     }
 
     /// "Draft" is worth a badge only when the state does not already say it.
@@ -94,7 +182,7 @@ struct PullRequestRow: View {
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
                             .background(Capsule().fill(Color.secondary.opacity(0.18)))
-                            .background(CursorHighlight(shown: cursor == 1, cornerRadius: 8))
+                            .background(CursorHighlight(shown: focus == .ticket, cornerRadius: 8))
                     }
                     .buttonStyle(.plain)
                     .padding(.leading, 5)
@@ -130,8 +218,45 @@ struct PullRequestRow: View {
                     .font(.caption)
                     .lineLimit(1)
                     .foregroundStyle(state.needsYou ? state.color : Color.secondary)
+                    .help(detailHelp)
             }
             Spacer(minLength: 0)
+            // What the agent found: collapsed until a review is done.
+            Button(action: onFindings) {
+                HStack(spacing: 3) {
+                    // findings from before the author's last push are marked, and dimmed
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.caption2)
+                        .frame(width: outdated ? nil : 0)
+                        .clipped()
+                        .opacity(outdated ? 1 : 0)
+                    Text(findings?.countLabel ?? "")
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(findings?.color ?? .secondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Capsule().fill((findings?.color ?? .secondary).opacity(0.16)))
+                .background(CursorHighlight(shown: focus == .findings, cornerRadius: 10))
+                .opacity(outdated ? 0.6 : 1)
+            }
+            .buttonStyle(.plain)
+            .help(outdated ? "The agent's findings, from before the author's last push"
+                           : "Show what the agent found")
+            .rowActionShown(findings != nil)
+            // Start a review, or see that one runs. In the tree on every row,
+            // collapsed where no review is offered.
+            Button(action: onReview) { Image(systemName: review.symbol) }
+                .buttonStyle(.plain)
+                .font(.system(size: RowActionStyle.iconSize))
+                .foregroundStyle(review.isBusy ? Color.secondary : Color.primary)
+                .rowActionHover(tint: .primary, focused: focus == .review)
+                .help(review.buttonHelp)
+                .disabled(!review.offersStart)
+                .opacity(showsReviewButton ? 1 : 0)
+                .frame(width: offersReview ? nil : 0)
+                .clipped()
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -141,7 +266,7 @@ struct PullRequestRow: View {
                     .fill(state.washColor.opacity(state.needsYou ? StateTone.rowWashOpacity : 0))
                 RoundedRectangle(cornerRadius: 6)
                     .fill(Color.primary.opacity(hovering ? 0.07 : 0))
-                CursorHighlight(shown: cursor != nil)
+                CursorHighlight(shown: focus == .row)
             }
         }
         .contentShape(Rectangle())
@@ -152,6 +277,14 @@ struct PullRequestRow: View {
                 .action("Open pull request", symbol: "arrow.triangle.pull", onOpen),
                 .action("Copy link", symbol: "link", onCopyLink),
                 .action("Show ticket \(ticket ?? "")", symbol: "ticket", enabled: ticket != nil, onTicket),
+                .divider,
+                .action(reviewMenuTitle, symbol: "sparkles", enabled: offersReview && review.offersStart, onReview),
+                .action("Show the agent's findings", symbol: "list.bullet.rectangle",
+                        enabled: findings != nil, onFindings),
+                .action("Open the agent's log", symbol: "doc.text", enabled: review != .none && review != .starting,
+                        onReviewLog),
+                .action("Discard the agent review", symbol: "trash", enabled: review != .none && review != .starting,
+                        destructive: true, onDiscardReview),
             ])
         }
     }

@@ -293,13 +293,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Autotest only: the review sheet of one synthetic ticket, rendered to
     /// HANDZOFF_SNAPSHOT_SHEET, so its pull request section can be looked at
     /// without clicking through the app. HANDZOFF_SNAPSHOT_SHEET_KEY picks the
-    /// ticket.
+    /// ticket; a review key ("rv_acme_api-13") picks an agent review's
+    /// findings instead.
     private func writeSheetSnapshot() {
         let environment = ProcessInfo.processInfo.environment
         guard let path = environment["HANDZOFF_SNAPSHOT_SHEET"] else { return }
         let key = environment["HANDZOFF_SNAPSHOT_SHEET_KEY"] ?? "TST-PR-BLOCKED"
         let ticket = store.tickets.first { $0.key == key } ?? Ticket(key: key, summary: "", status: "")
-        let sheet = SummarySheetView(ticket: ticket)
+        let content = ReviewKey.isReview(key)
+            ? AnyView(FindingsSheetView(key: key)) : AnyView(SummarySheetView(ticket: ticket))
+        let sheet = content
             .environmentObject(store)
             .background(Color(nsColor: .windowBackgroundColor))
         let hosting = NSHostingView(rootView: sheet)
