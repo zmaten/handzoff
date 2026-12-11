@@ -256,10 +256,38 @@ struct PullRequestRow: View {
                         .lineLimit(1)
                         .fixedSize()
                 }
-                Text(listed.pr.title)
-                    .font(.body)
-                    .lineLimit(1)
-                    .help(titleHelp)
+                HStack(spacing: 0) {
+                    Text(listed.pr.title)
+                        .font(.body)
+                        .lineLimit(1)
+                        .help(titleHelp)
+                    Spacer(minLength: 8)
+                    // What the agent found: collapsed until a review is done.
+                    // On the title line, so age, findings and labels share one right edge.
+                    Button(action: onFindings) {
+                        HStack(spacing: 3) {
+                            // findings from before the author's last push are marked, and dimmed
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.caption2)
+                                .frame(width: outdated ? nil : 0)
+                                .clipped()
+                                .opacity(outdated ? 1 : 0)
+                            Text(findings?.countLabel ?? "")
+                                .font(.caption2.weight(.semibold))
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(findings?.color ?? .secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 1)
+                        .chipHover(tint: findings?.color ?? .secondary)
+                        .background(CursorHighlight(shown: focus == .findings, cornerRadius: 10))
+                        .opacity(outdated ? 0.6 : 1)
+                    }
+                    .buttonStyle(.plain)
+                    .help(outdated ? "The agent's findings, from before the author's last push"
+                                   : "Show what the agent found")
+                    .rowActionShown(findings != nil)
+                }
                 HStack(spacing: 0) {
                     // a space keeps the line when there is nothing to say: rows stay one height
                     Text(detail.isEmpty ? " " : detail)
@@ -274,6 +302,9 @@ struct PullRequestRow: View {
                         .font(.caption2)
                         .lineLimit(1)
                         .truncationMode(.tail)
+                        // the detail gives way before the dots: they are the
+                        // only way to the label names
+                        .layoutPriority(2)
                         // the names, with their dots, in a bubble a tooltip cannot draw
                         .onHover { inside in
                             if inside { LabelBubble.shared.show(listed.labels, owner: listed.id) }
@@ -283,32 +314,9 @@ struct PullRequestRow: View {
                 }
             }
             Spacer(minLength: 0)
-            // What the agent found: collapsed until a review is done.
-            Button(action: onFindings) {
-                HStack(spacing: 3) {
-                    // findings from before the author's last push are marked, and dimmed
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.caption2)
-                        .frame(width: outdated ? nil : 0)
-                        .clipped()
-                        .opacity(outdated ? 1 : 0)
-                    Text(findings?.countLabel ?? "")
-                        .font(.caption2.weight(.semibold))
-                        .monospacedDigit()
-                }
-                .foregroundStyle(findings?.color ?? .secondary)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 3)
-                .chipHover(tint: findings?.color ?? .secondary)
-                .background(CursorHighlight(shown: focus == .findings, cornerRadius: 10))
-                .opacity(outdated ? 0.6 : 1)
-            }
-            .buttonStyle(.plain)
-            .help(outdated ? "The agent's findings, from before the author's last push"
-                           : "Show what the agent found")
-            .rowActionShown(findings != nil)
             // Start a review, or see that one runs. In the tree on every row,
-            // collapsed where no review is offered.
+            // collapsed while hidden, so age, findings and labels keep the
+            // right edge of rows that offer no review.
             Button(action: onReview) { Image(systemName: review.symbol) }
                 .buttonStyle(.plain)
                 .font(.system(size: RowActionStyle.iconSize))
@@ -317,10 +325,9 @@ struct PullRequestRow: View {
                 .help(review.buttonHelp)
                 .disabled(!review.offersStart)
                 .opacity(showsReviewButton ? 1 : 0)
-                .frame(width: offersReview ? nil : 0)
+                .frame(width: showsReviewButton ? nil : 0)
                 .clipped()
-            // Approve: asks first, then submits. Like the review button, it
-            // keeps its room on rows that offer it, so hovering moves nothing.
+            // Approve: asks first, then submits. Collapsed like the review button.
             Button(action: onApprove) { Image(systemName: approving ? "ellipsis" : "checkmark.circle") }
                 .buttonStyle(.plain)
                 .font(.system(size: RowActionStyle.iconSize))
@@ -329,7 +336,7 @@ struct PullRequestRow: View {
                 .help(approving ? "Approving…" : "Approve this pull request on GitHub")
                 .disabled(approving || !offersApproval)
                 .opacity(showsApproveButton ? 1 : 0)
-                .frame(width: offersApproval ? nil : 0)
+                .frame(width: showsApproveButton ? nil : 0)
                 .clipped()
         }
         .padding(.horizontal, 8)

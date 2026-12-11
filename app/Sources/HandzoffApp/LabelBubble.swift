@@ -20,6 +20,8 @@ final class LabelBubble {
     /// Shows the labels next to the pointer after the delay a tooltip has.
     func show(_ labels: [PullRequestLabel], owner: String) {
         pending?.cancel()
+        // another row's labels must not linger while this row's wait
+        if self.owner != owner { window?.orderOut(nil) }
         self.owner = owner
         guard !labels.isEmpty else { return hide(owner: owner) }
         let work = DispatchWorkItem { [weak self] in
@@ -35,6 +37,52 @@ final class LabelBubble {
         pending = nil
         self.owner = nil
         window?.orderOut(nil)
+        stopWatching()
+    }
+
+    /// Scrolling or resizing the panel moves the rows under a still
+    /// pointer, and the bubble would then sit over the wrong one.
+    private var scrollMonitor: Any?
+    private var resizeObserver: NSObjectProtocol?
+    private var resignObserver: NSObjectProtocol?
+
+    private func startWatching() {
+        if scrollMonitor == nil {
+            scrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                self?.hideAll()
+                return event
+            }
+        }
+        if resizeObserver == nil {
+            resizeObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.didResizeNotification, object: nil, queue: .main
+            ) { [weak self] note in
+                let resized = ObjectIdentifier(note.object as AnyObject)
+                MainActor.assumeIsolated {
+                    guard let self, resized != self.window.map(ObjectIdentifier.init) else { return }
+                    self.hideAll()
+                }
+            }
+        }
+    }
+
+    private func watchResign() {
+        guard resignObserver == nil else { return }
+        // ⌘-Tab raises no click, so the panel's click monitor never sees it
+        resignObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.hideAll() }
+        }
+    }
+
+    private func stopWatching() {
+        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+        scrollMonitor = nil
+        if let resizeObserver { NotificationCenter.default.removeObserver(resizeObserver) }
+        resizeObserver = nil
+        if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
+        resignObserver = nil
     }
 
     /// The panel closed: no row is under the pointer any more.
@@ -59,6 +107,8 @@ final class LabelBubble {
         }
         panel.setFrame(NSRect(origin: origin, size: size), display: true)
         panel.orderFront(nil)
+        startWatching()
+        watchResign()
     }
 
     private func makeWindow() -> NSPanel {
@@ -70,7 +120,9 @@ final class LabelBubble {
         panel.ignoresMouseEvents = true
         // above the panel, which sits at the status bar level
         panel.level = .popUpMenu
-        panel.collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle]
+        // not on every Space: switching Space or app leaves the panel
+        // behind without a click, and the bubble must stay with it
+        panel.collectionBehavior = [.transient, .ignoresCycle]
         panel.hidesOnDeactivate = false
         return panel
     }
