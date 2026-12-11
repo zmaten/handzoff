@@ -136,6 +136,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// README screenshots: opens the panel on a made-up board, renders it to
     /// HANDZOFF_SNAPSHOT and exits. Driven by app/screenshots.sh.
     private func startDemo(calm: Bool) {
+        if ProcessInfo.processInfo.environment["HANDZOFF_DEMO"] == "story" { return startDemoStory() }
         store.demoInject(calm: calm)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             self?.store.demoInject(calm: calm)
@@ -148,6 +149,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self?.writeSnapshot()
                 self?.writeStatusItemSnapshot()
                 exit(0)
+            }
+        }
+    }
+
+    /// README demo (`HANDZOFF_DEMO=story`): one ticket walked from new to
+    /// merged. Every step leaves the panel, the status item and its caption in
+    /// HANDZOFF_SNAPSHOT_DIR as `NN.png`, `NN-item.png` and `NN.txt`. Driven
+    /// by app/demo.sh.
+    private func startDemoStory() {
+        guard let directory = ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT_DIR"] else {
+            print("HANDZOFF_DEMO=story needs HANDZOFF_SNAPSHOT_DIR")
+            exit(2)
+        }
+        store.demoStory(step: 0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.store.demoStory(step: 0)
+            self?.togglePanel()
+            self?.renderDemoStory(step: 0, into: directory)
+        }
+    }
+
+    private func renderDemoStory(step: Int, into directory: String) {
+        guard step < Store.demoStoryCaptions.count else { exit(0) }
+        store.demoStory(step: step)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self else { return }
+            // a refresh may have run meanwhile; put the step back
+            self.store.demoStory(step: step)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                let name = directory + "/" + String(format: "%02d", step)
+                self.writeSnapshot(to: name + ".png")
+                self.writeStatusItemSnapshot(to: name + "-item.png")
+                try? Store.demoStoryCaptions[step].write(toFile: name + ".txt", atomically: true, encoding: .utf8)
+                self.renderDemoStory(step: step + 1, into: directory)
             }
         }
     }
@@ -179,8 +214,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// Demo only: the status item as it looks for the current board (full
     /// glow, dark menu bar), 4x, transparent, to HANDZOFF_SNAPSHOT_MENUBAR.
-    private func writeStatusItemSnapshot() {
-        guard let path = ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT_MENUBAR"],
+    private func writeStatusItemSnapshot(to explicit: String? = nil) {
+        guard let path = explicit ?? ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT_MENUBAR"],
               let s = menubarState else { return }
         let scale: CGFloat = 4
         var rep: NSBitmapImageRep?
@@ -236,7 +271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// reviewable image even when no window can stay on screen. Uses a real
     /// hosting view off screen because ImageRenderer cannot draw AppKit-backed
     /// controls.
-    private func writeSnapshot() {
+    private func writeSnapshot(to explicit: String? = nil) {
         guard let source = snapshotSource else { return }
         // the panel opacity setting (screenshots.sh passes -panelOpacity) over
         // a transparent backdrop; frame.swift draws the glass behind it
@@ -257,7 +292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard let rep = container.bitmapImageRepForCachingDisplay(in: container.bounds) else { return }
         container.cacheDisplay(in: container.bounds, to: rep)
         guard let png = rep.representation(using: .png, properties: [:]) else { return }
-        let path = ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT"]
+        let path = explicit ?? ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT"]
             ?? NSTemporaryDirectory() + "handzoff-autotest.png"
         guard (try? png.write(to: URL(fileURLWithPath: path))) != nil else { return }
         print("AUTOTEST snapshot \(path) \(Int(rep.size.width))x\(Int(rep.size.height))")

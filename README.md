@@ -14,6 +14,10 @@ agent on it in three phases you start with one click: **Analyze**,
 which failed, and which are waiting for you — to review a change or to answer
 a question the agent stopped on.
 
+<p align="center">
+  <img src="docs/screenshots/demo.gif" alt="One ticket from new to merged: analyzed, implemented, a question answered, tested, published as a draft pull request, approved and merged, while two other tickets run beside it" width="600">
+</p>
+
 <table>
   <tr>
     <td width="50%"><img src="docs/screenshots/inbox.png" alt="The Inbox tab: only the tickets waiting on you"></td>
@@ -90,6 +94,16 @@ handzoff check
 
 Run `./install.sh` again to update after a `git pull`. It never overwrites
 your config or data. `HANDZOFF_NO_APP=1 ./install.sh` installs only the CLI.
+
+With [Homebrew](https://brew.sh), the same without a checkout:
+
+```sh
+brew tap zmaten/handzoff https://github.com/zmaten/handzoff
+brew install --HEAD handzoff && handzoff-setup
+```
+
+`handzoff-setup` is the installer above with the app already built; run it
+again after a `brew upgrade`.
 
 ## Connect a model (Claude or OpenAI)
 
@@ -283,6 +297,8 @@ Paths must not contain spaces.
 
 The screenshots above come from `app/screenshots.sh`: it renders the panel on a
 made-up board (`HANDZOFF_DEMO=1`), so no real ticket ever shows up in them.
+The animated demo comes from `app/demo.sh` (needs `ffmpeg`), which walks one
+made-up ticket through every step the same way.
 
 `AGENTS.md` has the architecture notes and the pitfalls already hit once.
 

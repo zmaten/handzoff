@@ -15,6 +15,10 @@
 # ~/.local/bin), HANDZOFF_NO_APP=1 to install only the CLI,
 # HANDZOFF_INSTALL_DEPS=yes|no to answer the install questions without asking
 # (without a terminal the answer is no).
+#
+# A package that has built the app already (the Homebrew formula) names it in
+# HANDZOFF_APP_BUNDLE, so nothing is compiled here, and names the CLI to link in
+# HANDZOFF_CLI_TARGET, a path that stays the same across its upgrades.
 set -euo pipefail
 ROOT="${0:A:h}"
 BIN="${HANDZOFF_BIN:-$HOME/.local/bin}"
@@ -35,7 +39,7 @@ ask() { # $1=question; default yes
   [[ -z "$reply" || "$reply" == [yY]* ]]
 }
 
-if [[ "${HANDZOFF_NO_APP:-0}" != "1" ]] && ! xcode-select -p >/dev/null 2>&1; then
+if [[ "${HANDZOFF_NO_APP:-0}" != "1" && -z "${HANDZOFF_APP_BUNDLE:-}" ]] && ! xcode-select -p >/dev/null 2>&1; then
   echo "The Xcode Command Line Tools are needed to build the app; opening their installer."
   xcode-select --install 2>/dev/null || true
   echo "Run ./install.sh again when that installer has finished."
@@ -63,8 +67,8 @@ fi
 
 mkdir -p "$BIN"
 for name in handzoff hz; do
-  ln -sfn "$ROOT/engine/bin/handzoff" "$BIN/$name"
-  echo "linked $BIN/$name -> engine/bin/handzoff"
+  ln -sfn "${HANDZOFF_CLI_TARGET:-$ROOT/engine/bin/handzoff}" "$BIN/$name"
+  echo "linked $BIN/$name -> ${HANDZOFF_CLI_TARGET:-engine/bin/handzoff}"
 done
 case ":$PATH:" in *":$BIN:"*) ;; *) echo "note: $BIN is not on your PATH" ;; esac
 
@@ -97,16 +101,21 @@ fi
 
 if [[ "${HANDZOFF_NO_APP:-0}" == "1" ]]; then echo "== done (CLI only)"; exit 0; fi
 
-# keep compiler warnings out of the install output; show the full log on failure
-BUILD_LOG=$(mktemp)
-if ! (cd "$ROOT/app" && ./build-app.sh) >"$BUILD_LOG" 2>&1 || ! grep -q '^built:' "$BUILD_LOG"; then
-  cat "$BUILD_LOG"; echo "error: app build failed"; exit 1
+APP="${HANDZOFF_APP_BUNDLE:-$ROOT/app/Handzoff.app}"
+if [[ -n "${HANDZOFF_APP_BUNDLE:-}" ]]; then
+  [[ -d "$APP" ]] || { echo "error: no app at $APP"; exit 1; }
+else
+  # keep compiler warnings out of the install output; show the full log on failure
+  BUILD_LOG=$(mktemp)
+  if ! (cd "$ROOT/app" && ./build-app.sh) >"$BUILD_LOG" 2>&1 || ! grep -q '^built:' "$BUILD_LOG"; then
+    cat "$BUILD_LOG"; echo "error: app build failed"; exit 1
+  fi
+  grep '^built:' "$BUILD_LOG"; rm -f "$BUILD_LOG"
 fi
-grep '^built:' "$BUILD_LOG"; rm -f "$BUILD_LOG"
 if pkill -x Handzoff 2>/dev/null; then echo "stopped running Handzoff"; sleep 1; fi
 mkdir -p "$DEST"
 rm -rf "$DEST/Handzoff.app"
-cp -R "$ROOT/app/Handzoff.app" "$DEST/Handzoff.app"
+cp -R "$APP" "$DEST/Handzoff.app"
 xattr -dr com.apple.quarantine "$DEST/Handzoff.app" 2>/dev/null || true
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
   -f "$DEST/Handzoff.app" 2>/dev/null || true
