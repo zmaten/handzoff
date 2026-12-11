@@ -137,6 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// HANDZOFF_SNAPSHOT and exits. Driven by app/screenshots.sh.
     private func startDemo(calm: Bool) {
         if ProcessInfo.processInfo.environment["HANDZOFF_DEMO"] == "story" { return startDemoStory() }
+        if Store.liveDemo { return startLiveDemo() }
         store.demoInject(calm: calm)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             self?.store.demoInject(calm: calm)
@@ -148,6 +149,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                 self?.writeSnapshot()
                 self?.writeStatusItemSnapshot()
+                exit(0)
+            }
+        }
+    }
+
+    /// `handzoff demo` (`HANDZOFF_DEMO=live`): the panel opens on the first
+    /// step of the story and stays; `DemoBanner` moves it on.
+    private func startLiveDemo() {
+        store.demoStory(step: 0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.togglePanel()
+            // HANDZOFF_SNAPSHOT: what the demo looks like at one step, then exit
+            guard let path = ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT"] else { return }
+            let step = Int(ProcessInfo.processInfo.environment["HANDZOFF_DEMO_STEP"] ?? "") ?? 0
+            DemoBanner.step = step
+            self?.store.demoStory(step: step)
+            self?.togglePanel()
+            self?.togglePanel()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                self?.writeSnapshot(to: path)
+                self?.writeSheetSnapshot()
                 exit(0)
             }
         }
@@ -312,8 +334,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         closeAllPanels()
 
         let rootView = PanelView(onResizeContent: { [weak self] height in
-            self?.resizePanel(toContentHeight: height)
-        }).modifier(PanelBackdrop()).environmentObject(store)
+            self?.resizePanel(toContentHeight: height + (Store.liveDemo ? DemoBanner.height : 0))
+        }).modifier(DemoBannerHost()).modifier(PanelBackdrop()).environmentObject(store)
         snapshotSource = AnyView(rootView)
         let hosting = NSHostingView(rootView: rootView)
         let ideal = hosting.fittingSize

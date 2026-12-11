@@ -120,6 +120,7 @@ xattr -dr com.apple.quarantine "$DEST/Handzoff.app" 2>/dev/null || true
 /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
   -f "$DEST/Handzoff.app" 2>/dev/null || true
 echo "installed $DEST/Handzoff.app ($(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$DEST/Handzoff.app/Contents/Info.plist"))"
+if (( first_install )); then echo "no Jira set up yet? 'handzoff demo' shows the app on a made-up board"; fi
 
 osascript -e 'tell application "System Events"
   if not (exists login item "Handzoff") then

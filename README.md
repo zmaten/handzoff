@@ -99,11 +99,26 @@ With [Homebrew](https://brew.sh), the same without a checkout:
 
 ```sh
 brew tap zmaten/handzoff https://github.com/zmaten/handzoff
-brew install --HEAD handzoff && handzoff-setup
+brew install --HEAD handzoff
+handzoff demo     # a look at the app on a made-up board; needs no setup
+handzoff-setup    # the installer above, with the app already built
 ```
 
-`handzoff-setup` is the installer above with the app already built; run it
-again after a `brew upgrade`.
+Run `handzoff-setup` again after a `brew upgrade`.
+
+### Try it first
+
+```sh
+handzoff demo
+```
+
+A second pair of hands appears in the menu bar, over a board of made-up
+tickets. **Next** in its banner walks one ticket through every step: analyzed,
+implemented, a question answered, tested, published as a draft pull request,
+merged. The panel is the real one, so the tabs, the search, the question and
+the review sheets all work; only the agents are missing. The demo reads and
+writes nothing of yours: it runs on a scratch directory and its buttons start
+nothing. The x in the banner quits it.
 
 ## Connect a model (Claude or OpenAI)
 

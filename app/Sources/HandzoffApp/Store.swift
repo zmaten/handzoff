@@ -342,6 +342,7 @@ final class Store: ObservableObject {
     /// stall layout long enough to crash AttributeGraph — on a snapshot of the
     /// configuration taken here.
     func refreshLocal() {
+        guard !Self.liveDemo else { return }
         let config = self.config
         let contextDir = self.contextDir
         // the tickets whose worktrees are worth a look: the board, and
@@ -534,6 +535,7 @@ final class Store: ObservableObject {
 
 
     func refreshJira() async {
+        guard !Self.liveDemo else { return }
         guard config.isValid else {
             lastError = "Invalid config — run handzoff check"
             isOffline = false
@@ -1227,6 +1229,7 @@ final class Store: ObservableObject {
     }
 
     func beginAction(_ mode: String, for key: String, arguments: [String]) {
+        guard !Self.liveDemo else { return }
         // the engine refuses too: an agent changing files now would land
         // unreviewed in the commit being pushed
         guard !publishingKeys.contains(key) else {
