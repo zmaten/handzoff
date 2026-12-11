@@ -2,7 +2,7 @@
 # Engine ↔ app contract, engine side.
 #
 # The engine writes agents.json, sessions.json, prs.json, pr-list.json,
-# script-status.json and the agent question file; the app decodes them
+# reviews.json, script-status.json and the agent question file; the app decodes them
 # (app/Sources/HandzoffCore). Both sides also read test-report verdicts, by
 # rules that must stay equal. This script regenerates those files with the
 # engine's own writers and compares them with the committed fixtures, which the
@@ -34,6 +34,12 @@ jq -S . "$S/question.json" >"$T/out/question.json"
 jq -S . "$S/verdicts.json" >"$T/out/verdicts.json"
 jq -S . "$S/prs.json" >"$T/out/prs.json"
 jq -S . "$S/pr-list.json" >"$T/out/pr-list.json"
+jq -S --arg data "$T/data/" '
+  def home: if startswith($data) then "$HANDZOFF_HOME/" + ltrimstr($data) else . end;
+  map_values(.startedAt = "" | .checkout |= home | .worktree |= home
+             | if .findings then .findings.finishedAt = "" else . end
+             | if .posted then .posted.at = "" else . end)' \
+  "$S/reviews.json" >"$T/out/reviews.json"
 
 if [[ "${1:-}" == "--update" ]]; then
   mkdir -p "$FIXTURES"

@@ -4,6 +4,8 @@ public enum ErrorPhase: String, Codable {
     case analysis
     case implementation
     case testing
+    /// An agent review of someone else's pull request.
+    case review
 }
 
 /// Workflow state of a ticket — the single source of truth used for row
@@ -122,7 +124,8 @@ public struct AgentEntry: Decodable, Equatable {
         paused = try container.decodeIfPresent(Bool.self, forKey: .paused)
         waiting = try container.decodeIfPresent(Bool.self, forKey: .waiting)
         testResult = try container.decodeIfPresent(String.self, forKey: .testResult)
-        errorPhase = try container.decodeIfPresent(ErrorPhase.self, forKey: .errorPhase)
+        // a phase a newer engine names must not cost the app the whole file
+        errorPhase = try? container.decodeIfPresent(ErrorPhase.self, forKey: .errorPhase)
         errorMessage = try container.decodeIfPresent(String.self, forKey: .errorMessage)
     }
 

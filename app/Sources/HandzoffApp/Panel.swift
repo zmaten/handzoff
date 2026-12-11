@@ -47,6 +47,8 @@ struct PanelView: View {
     @UState private var errorPopupTicket: Ticket?
     @UState private var questionTicket: Ticket?
     @UState private var promptTicket: Ticket?
+    /// The agent review whose findings are on screen.
+    @UState private var findingsReview: ReviewSheetItem?
     @UState private var showPalette = false
     @UState private var searchText = ""
     /// Sections whose untouched ("Not started") rows are unfolded.
@@ -337,6 +339,10 @@ struct PanelView: View {
             PromptSheetView(ticket: ticket)
                 .environmentObject(store)
         }
+        .sheet(item: $findingsReview) { review in
+            FindingsSheetView(key: review.id)
+                .environmentObject(store)
+        }
         .sheet(isPresented: $showPalette) {
             CommandPaletteView()
                 .environmentObject(store)
@@ -451,9 +457,9 @@ struct PanelView: View {
                 let ordered = matching.filter { $0[keyPath: state].needsYou }
                     + matching.filter { !$0[keyPath: state].needsYou }
                 return ordered.map { listed in
-                    let ticket = store.ticketKey(for: listed)
-                    return Stop(nav: NavStop(id: Self.stopID(section, listed.id), actions: ticket == nil ? 0 : 1)) { slot in
-                        if slot == 1, let ticket { showTicket(ticket) } else { store.openPullRequest(listed.pr) }
+                    let slots = pullRequestSlots(listed, section: section)
+                    return Stop(nav: NavStop(id: Self.stopID(section, listed.id), actions: slots.count)) { slot in
+                        runPullRequest(listed, slots.indices.contains(slot - 1) ? slots[slot - 1] : .row)
                     }
                 }
             }
@@ -896,10 +902,37 @@ struct PanelView: View {
         }
     }
 
+    /// What the keyboard reaches to the right of a pull request row, in the
+    /// order the row draws it: the ticket chip, the agent's findings, the
+    /// review button. Only pull requests the user reviews offer the last two.
+    private func pullRequestSlots(_ listed: ListedPullRequest, section: String) -> [PullRequestRow.Focus] {
+        var slots: [PullRequestRow.Focus] = []
+        if store.ticketKey(for: listed) != nil { slots.append(.ticket) }
+        guard section == "review" else { return slots }
+        let review = store.agentReview(for: listed)
+        if case .ready = review { slots.append(.findings) }
+        if store.agentMayReview(listed), review.offersStart { slots.append(.review) }
+        return slots
+    }
+
+    /// Runs what the cursor or the pointer is on in a pull request row.
+    private func runPullRequest(_ listed: ListedPullRequest, _ focus: PullRequestRow.Focus) {
+        switch focus {
+        case .row: store.openPullRequest(listed.pr)
+        case .ticket: if let ticket = store.ticketKey(for: listed) { showTicket(ticket) }
+        case .findings: if let key = store.reviewKey(for: listed) { findingsReview = ReviewSheetItem(id: key) }
+        case .review: store.startReview(listed)
+        }
+    }
+
     private func pullRequestRow(_ listed: ListedPullRequest, state: ListedState,
                                 showsAuthor: Bool, section: String) -> some View {
         let ticket = store.ticketKey(for: listed)
         let id = Self.stopID(section, listed.id)
+        let reviewable = section == "review"
+        let mayReview = reviewable && store.agentMayReview(listed)
+        let reviewKey = reviewable ? store.reviewKey(for: listed) : nil
+        let slots = pullRequestSlots(listed, section: section)
         return PullRequestRow(
             listed: listed,
             state: state,
@@ -912,7 +945,16 @@ struct PanelView: View {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(listed.pr.url, forType: .string)
             },
-            cursor: slot(id)
+            review: reviewable ? store.agentReview(for: listed) : .none,
+            offersReview: mayReview,
+            reviewRefusal: reviewable && !mayReview
+                ? "No agent review: the author is outside the repository's team" : "",
+            reviewProgress: reviewKey.flatMap { store.logTails[$0] } ?? "",
+            onReview: { runPullRequest(listed, .review) },
+            onFindings: { runPullRequest(listed, .findings) },
+            onReviewLog: { if let reviewKey { store.openReviewLog(reviewKey) } },
+            onDiscardReview: { if let reviewKey { store.discardReview(reviewKey) } },
+            focus: slot(id).map { slots.indices.contains($0 - 1) ? slots[$0 - 1] : .row }
         )
         .id(id)
     }
@@ -2045,6 +2087,7 @@ struct ErrorPopupView: View {
         case .analysis: return "analysis"
         case .implementation: return "implementation"
         case .testing: return "testing"
+        case .review: return "review"
         }
     }
 }

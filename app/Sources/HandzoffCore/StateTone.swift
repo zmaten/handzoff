@@ -109,7 +109,7 @@ extension TicketState {
         switch phase {
         case .analysis: return 0.25
         case .testing: return 0.85
-        case .implementation: return 0.55
+        case .implementation, .review: return 0.55
         }
     }
 }

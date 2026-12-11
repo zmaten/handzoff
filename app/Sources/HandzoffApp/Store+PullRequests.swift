@@ -189,6 +189,49 @@ extension Store {
 
     static let reviewMarksKey = "reviewRequestMarks"
 
+    /// Announces feedback on the user's own pull requests: a review of any
+    /// kind, or a reviewer's comment on an open thread. One mark per pull
+    /// request is persisted (the time of the newest feedback seen), so
+    /// feedback that arrived while the app was not running is still news,
+    /// and the first list ever read only takes stock. This is the one place
+    /// that announces what reviewers say, for every pull request of the
+    /// user's: `reviewPullRequests` leaves feedback on a ticket's pull
+    /// request to it (`feedbackIsAnnouncedFromList`) and keeps what concerns
+    /// the ticket as a whole: failing checks, conflicts, ready to merge,
+    /// merged. Only an approval that makes a ticket's pull request ready to
+    /// merge is left to that side, which says both.
+    func announceOwnFeedback() {
+        guard !pullRequestList.syncedAt.isEmpty, !Self.usesMadeUpData else { return }
+        let stored = defaults.dictionary(forKey: Self.ownFeedbackMarksKey) as? [String: String]
+        let (marks, news) = FeedbackNews.take(stored: stored, mine: pullRequestList.mine)
+        let followed = Set(pullRequests.entries.values.flatMap { $0.map(\.url) }.filter { !$0.isEmpty })
+        for listed in news where !(followed.contains(listed.pr.url) && listed.approvalMadeItReady) {
+            notifier.postReview(id: "feedback-" + listed.id,
+                                title: "\(listed.feedbackHeadline): \(listed.reference)",
+                                body: listed.pr.title, url: listed.pr.url)
+        }
+        if marks != stored { defaults.set(marks, forKey: Self.ownFeedbackMarksKey) }
+    }
+
+    static let ownFeedbackMarksKey = "ownFeedbackMarks"
+
+    /// What a ticket's pull requests need is a reviewer's feedback, and the
+    /// user's list has every one of them: `announceOwnFeedback` says it, with
+    /// the reviewer's name, so the ticket's notification would be a second one.
+    /// Not while the list's last refresh failed: the feedback would wait for
+    /// the next good one, or never come if the search keeps failing.
+    func feedbackIsAnnouncedFromList(_ status: PullRequestStatus) -> Bool {
+        switch status.need {
+        case .changesRequested, .comments: break
+        default: return false
+        }
+        // a list that failed to refresh keeps its last pull requests but sees
+        // no new feedback, so the ticket's own notification has to say it
+        guard !pullRequestList.syncedAt.isEmpty, pullRequestList.error.isEmpty else { return false }
+        let listed = Set(pullRequestList.mine.map(\.pr.url))
+        return !status.open.isEmpty && status.open.allSatisfy { listed.contains($0.url) }
+    }
+
     /// Runs the engine and reports its exit status on the main actor.
     func runScript(_ arguments: [String], completion: @escaping @MainActor (Int32) -> Void) {
         let process = Process()
@@ -259,7 +302,7 @@ extension Store {
                 if news, status.allMerged {
                     notifier.postPullRequest(key: key, title: "\(key) merged", body: ticket.summary)
                 } else if status.need != nil {
-                    if news {
+                    if news, !feedbackIsAnnouncedFromList(status) {
                         notifier.postPullRequest(key: key, title: "\(key): \(status.summary)", body: ticket.summary)
                     }
                     // settled meant "handed off"; the pull request just handed it back

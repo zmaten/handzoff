@@ -96,6 +96,14 @@ final class Store: ObservableObject {
     @Published var pullRequestList = PullRequestList()
     var syncingPullRequestList = false
     var lastPullRequestListSync = Date.distantPast
+    /// Agent reviews of other people's pull requests (`state/reviews.json`).
+    @Published var reviews = ReviewsFile()
+    /// Reviews the user started whose agent is not running yet, by pull
+    /// request ("owner/name#12"): the engine is still fetching. The value
+    /// says the engine has returned, so the next poll settles it.
+    @Published var pendingReviews: [String: Bool] = [:]
+    /// Reviews whose findings are being posted to the forge right now.
+    @Published var postingReviews: Set<String> = []
     /// Settled tickets the app pulled back onto the board because their pull
     /// request needs the user. They return to the archive once it no longer does.
     var reactivatedKeys: Set<String> = []
@@ -358,6 +366,7 @@ final class Store: ObservableObject {
         Task.detached { [weak self] in
             let newPullRequests = PullRequestsFile.load(from: config.stateDir)
             let newList = PullRequestList.load(from: config.stateDir)
+            let newReviews = ReviewsFile.load(from: config.stateDir)
             let newUnpublished = Self.unpublishedKeys(in: newPullRequests, visible: board, config: config)
             let loaded = AgentsFile.load(from: config.stateDir)
             let reconciledEntries = loaded.entries.map { key, entry in
@@ -395,6 +404,14 @@ final class Store: ObservableObject {
             var paused = Set<String>()
             var waiting = Set<String>()
             for (key, entry) in fresh.entries {
+                // a review's log is where its record says, not where a ticket's would be
+                if ReviewKey.isReview(key) {
+                    if live.contains(key), let worktree = newReviews.entries[key]?.worktree,
+                       let tail = Self.readLogTail(at: worktree + "/.agent.log") {
+                        tails[key] = tail
+                    }
+                    continue
+                }
                 if live.contains(key),
                    let tail = Self.readLogTail(config: config, key: key) {
                     tails[key] = tail
@@ -456,6 +473,10 @@ final class Store: ObservableObject {
                     guard let exit = entry.exit,
                           let previous = self.agentStates.entries[key],
                           previous.exit == nil, exit == 0 else { continue }
+                    if ReviewKey.isReview(key) {
+                        if !Self.usesMadeUpData { self.announceReview(newReviews.entries[key]) }
+                        continue
+                    }
                     self.notifier.postFinished(key: key, files: entry.files ?? 0, exit: exit)
                 }
                 let visible = Set(self.tickets.map(\.key))
@@ -488,6 +509,11 @@ final class Store: ObservableObject {
                 if newList != self.pullRequestList, !Self.usesMadeUpData {
                     self.pullRequestList = newList
                     self.announceReviewRequests()
+                    self.announceOwnFeedback()
+                }
+                if !Self.usesMadeUpData {
+                    if newReviews != self.reviews { self.reviews = newReviews }
+                    self.settlePendingReviews(live: newLive)
                 }
                 // every poll, not only on a change: tickets reach the board
                 // after the first snapshot of the pull requests does
@@ -521,7 +547,10 @@ final class Store: ObservableObject {
     /// Last meaningful line of the agent log — live progress for working rows.
     nonisolated static func readLogTail(config: Config, key: String) -> String? {
         guard let repo = config.repos(for: key).first else { return nil }
-        let path = Config.worktree(in: repo, for: key) + "/.agent.log"
+        return readLogTail(at: Config.worktree(in: repo, for: key) + "/.agent.log")
+    }
+
+    nonisolated static func readLogTail(at path: String) -> String? {
         guard let handle = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? handle.close() }
         let size = (try? handle.seekToEnd()) ?? 0
@@ -606,6 +635,8 @@ final class Store: ObservableObject {
         // start before the detached local poll has published its snapshot.
         let localAgents = AgentsFile.load(from: config.stateDir)
         let localKeys = localAgents.entries.compactMap { key, entry -> String? in
+            // a review runs under a key Jira has never heard of
+            guard !ReviewKey.isReview(key) else { return nil }
             guard !settledKeys.contains(key), !hiddenKeys.contains(key),
                   !configuredKeys.contains(key), !extraKeys.contains(key) else { return nil }
             let needsAttention = (entry.waiting ?? false)

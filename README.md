@@ -291,7 +291,46 @@ see, not only the ones mapped to a Jira project. Each list leads with what
 needs you. A review counts as waiting for you when it was requested, requested
 again, or when the author pushed after your last review. Click a row to open
 the pull request in the browser, or its ticket chip to find the ticket in the
-panel. Narrow the lists with `PR_LIST_FILTER`, for example `org:acme`.
+panel. A row shows the pull request's labels, each with a dot in its colour;
+what does not fit is cut, and the tooltip lists them all. The search finds
+labels too. Narrow the lists with `PR_LIST_FILTER`, for example `org:acme`.
+
+Two things raise a notification, also when they happened while the app was not
+running: a pull request that newly asks for your review (requested, requested
+again, or pushed to after your review), and new feedback on a pull request of
+yours (a review of any kind, or a reviewer's comment on an open thread). Click
+the notification to open the pull request.
+
+A pull request waiting for your review can go to an agent first: hover its row
+and click the sparkles button, or run `handzoff review OWNER/REPO#NUMBER`. The
+agent reads the pull request at its head commit, with the Jira ticket it names
+when there is one, and writes down what it finds. The row then shows a chip
+with the number of findings; click it for the verdict, the summary and each
+finding with its file and line.
+
+Untick what you do not agree with, then **Post as draft review**. The ticked
+findings become a pending review on GitHub: comments on their lines, and
+findings without a line in the diff as notes in the review's text. Only you
+see a pending review. **Finish on GitHub** opens the pull request, where you
+edit it, choose approve or request changes, and submit. Nothing reaches the
+author before that. **Copy as Markdown** gives you the same findings as text
+instead. `DRY_RUN=1 handzoff review-post KEY` prints the review it would post.
+
+| Row shows | Meaning |
+|---|---|
+| "Agent is reviewing" | The agent is reading; the pull request was fetched first |
+| A chip, "3 findings" | The review is done; red for a blocker, orange for a major finding |
+| A dimmed chip with a clock | The author pushed since; hover the row to review again |
+| "Agent review failed" | Hover the row for the reason, click the button to try again |
+| "Your review is not submitted" | The draft is on GitHub and waits for you to submit it |
+
+The agent works in a checkout of its own, next to the ticket worktrees of your
+clone of the repository. For a repository you have not cloned, Handzoff keeps
+a clone under `~/.local/share/handzoff/repos`. The review is removed once the
+pull request is merged or closed; **Discard** in the findings removes it
+sooner. Pull requests by authors outside the repository's team are not handed
+to an agent, because an agent reads and may run what a pull request contains;
+`REVIEW_ANY_AUTHOR=1` in `config.env` lifts that.
 
 For tests against running services, set `TEST_STACK_UP` and `TEST_STACK_DOWN`
 in `config.env`. Handzoff starts the stack before each test run, on a port of

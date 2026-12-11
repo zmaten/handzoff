@@ -28,6 +28,57 @@ extension Store {
         ]
         lastRefresh = Date()
         pullRequestList = autotestPullRequestList(round: round)
+        autotestReviews(round: round)
+    }
+
+    /// One row per state of an agent review, on the pull requests the churn
+    /// lists for review: running, findings, findings on an older commit,
+    /// failed, an approval. A review also starts and is dropped between
+    /// rounds, so the chip and the button come and go under the cursor.
+    private func autotestReviews(round: Int) {
+        func record(_ number: Int, _ findings: ReviewFindings? = nil) -> (String, ReviewRecord) {
+            let repo = number % 2 == 0 ? "web" : "api"
+            return ("rv_acme_\(repo)-\(number)",
+                    ReviewRecord(repository: "acme/\(repo)", number: number,
+                                 url: "https://github.com/acme/\(repo)/pull/\(number)",
+                                 title: "round \(round) pull request \(number)", author: "author",
+                                 worktree: "/nonexistent", head: "head", findings: findings))
+        }
+        let blocking = ReviewFindings(
+            verdict: .requestChanges, summary: "Paging drops the last page; the retry has no upper bound.",
+            comments: [
+                .init(path: "src/list/page.ts", line: 42, severity: .blocker,
+                      body: "Off by one: `<` skips the last page when the count is a multiple of the page size."),
+                .init(path: "src/list/page.ts", line: 77, severity: .minor, body: "This shadows `total` from line 12."),
+                .init(path: "src/net/retry.ts", line: 9, severity: .major,
+                      body: "Retries without a cap: a dead host keeps the request alive forever."),
+                .init(path: "README.md", severity: .nit, body: "The new flag is not documented."),
+            ], head: "head", finishedAt: "2026-01-01T00:00:00Z", model: "acme/model")
+        var entries = Dictionary(uniqueKeysWithValues: [
+            record(12),
+            record(13, blocking),
+            record(14, ReviewFindings(verdict: .comment, summary: "Fine, with one doubt.",
+                                      comments: [.init(path: "a.swift", line: 3, body: "Is this nil on first launch?")],
+                                      head: "older", finishedAt: "2026-01-01T00:00:00Z")),
+            record(15),
+            record(16, ReviewFindings(verdict: .approve, summary: "Small and correct.", head: "head")),
+        ])
+        // the approval went to the forge as a draft: the sheet's posted state
+        if let approved = entries["rv_acme_web-16"] {
+            entries["rv_acme_web-16"] = ReviewRecord(
+                repository: approved.repository, number: approved.number, url: approved.url,
+                title: approved.title, head: approved.head, findings: approved.findings,
+                posted: ReviewPosted(at: "2026-01-01T00:00:00Z", comments: 0, inBody: 0, url: approved.url))
+        }
+        if round % 3 == 1 { entries.removeValue(forKey: "rv_acme_api-13") }
+        reviews = ReviewsFile(entries: entries)
+        activeAgents.insert("rv_acme_web-12")
+        agentStates.entries["rv_acme_web-12"] = AgentEntry(pid: 0, exit: nil, files: 0, mode: "review")
+        logTails["rv_acme_web-12"] = "reading src/list/page.ts"
+        agentStates.entries["rv_acme_api-15"] = AgentEntry(
+            pid: 0, exit: 1, files: 0, mode: "review", errorPhase: .review,
+            errorMessage: "review completed without writing a readable rv_acme_api-15-findings.json")
+        pendingReviews = round % 2 == 0 ? ["acme/api#11": false] : [:]
     }
 
     /// One row per pull request state in the PRs tab, so the churn renders
@@ -39,13 +90,17 @@ extension Store {
             ListedPullRequest(pr, repository: "acme/\(pr.repo)", author: "author\(number % 3)",
                               updatedAt: "2026-01-0\(1 + number % 9)T00:00:00Z", additions: number * 7,
                               deletions: number, files: 1 + number % 5, ticket: ticket,
-                              requested: requested, reviewed: reviewed, reviewedHead: reviewedHead)
+                              requested: requested, reviewed: reviewed, reviewedHead: reviewedHead,
+                              labels: Array([PullRequestLabel("work-in-progress", color: "0052cc"),
+                                             PullRequestLabel("waiting-for-E2E", color: "be3dc3"),
+                                             PullRequestLabel("ready", color: "0e8a16")]
+                                  .prefix((number + round) % 4)))
         }
         func pr(_ number: Int, draft: Bool = false, checks: PullRequest.Checks = .pass,
                 review: PullRequest.Review = .reviewRequired, mergeable: PullRequest.Mergeable = .mergeable,
                 threads: Int = 0, answered: Bool = false) -> PullRequest {
             PullRequest(repo: number % 2 == 0 ? "web" : "api", number: number,
-                        title: "round \(round) pull request \(number)", draft: draft, checks: checks,
+                        title: "round \(round) pull request \(number)", draft: draft, head: "head", checks: checks,
                         review: review, mergeable: mergeable, threads: threads, answered: answered)
         }
         let mine = [
