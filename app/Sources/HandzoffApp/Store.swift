@@ -95,6 +95,10 @@ final class Store: ObservableObject {
     /// Settled tickets the app pulled back onto the board because their pull
     /// request needs the user. They return to the archive once it no longer does.
     var reactivatedKeys: Set<String> = []
+    /// Ticket → pid of the test run whose verdict the user published over.
+    /// Only that run's failure gives way to the pull request; a later test
+    /// run reports its own outcome.
+    var publishedTestRuns: [String: Int] = [:]
     @Published var lastError: String?
     /// True while at least one section is showing its last successful cache.
     @Published var isOffline = false
@@ -163,6 +167,7 @@ final class Store: ObservableObject {
         hiddenKeys = Set(defaults.stringArray(forKey: "hiddenTickets") ?? [])
         seenKeys = Set(defaults.stringArray(forKey: "seenTickets") ?? [])
         reactivatedKeys = Set(defaults.stringArray(forKey: Self.reactivatedKey) ?? [])
+        publishedTestRuns = defaults.dictionary(forKey: Self.publishedTestRunsKey) as? [String: Int] ?? [:]
 
         recentModels = defaults.stringArray(forKey: Self.recentModelsKey) ?? []
 
@@ -895,13 +900,13 @@ final class Store: ObservableObject {
             default: return .implementing
             }
         }
-        // An open pull request means the work was published on purpose, so it
-        // outranks the verdict of an earlier test run. A run that broke for
-        // any other reason still shows as failed.
+        // Publishing over a test verdict means it was read and accepted, so
+        // the pull request outranks that run's outcome. A later test run, or
+        // a run that broke for any other reason, still shows as it ended.
         let published = pullRequestState(key)
-        let testRun = agentStates.entries[key]?.mode == "test"
-        if failedAgents.contains(key), !(published != nil && testRun) { return .failed }
-        if inconclusiveAgents.contains(key), published == nil { return .inconclusive }
+        let accepted = published != nil && isPublishedTestRun(key)
+        if failedAgents.contains(key), !accepted { return .failed }
+        if inconclusiveAgents.contains(key), !accepted { return .inconclusive }
         if waitingAgents.contains(key) { return .needsInput }
         if pausedAgents.contains(key) { return .paused }
         if activeAgents.contains(key) {

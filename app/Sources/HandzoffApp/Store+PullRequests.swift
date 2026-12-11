@@ -38,6 +38,7 @@ extension Store {
         let key = ticket.key
         guard !publishingKeys.contains(key) else { return }
         publishingKeys.insert(key)
+        acceptTestRun(key)
         var arguments = ["pr", key]
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { arguments.append(trimmed) }
@@ -45,6 +46,23 @@ extension Store {
             self?.publishingKeys.remove(key)
             self?.refreshLocal()
         }
+    }
+
+    /// Remembers the test run on screen as the one the user published over,
+    /// so its verdict gives way to the pull request.
+    private func acceptTestRun(_ key: String) {
+        if let entry = agentStates.entries[key], entry.mode == "test" {
+            publishedTestRuns[key] = entry.pid
+        } else {
+            publishedTestRuns.removeValue(forKey: key)
+        }
+        defaults.set(publishedTestRuns, forKey: Self.publishedTestRunsKey)
+    }
+
+    /// The ticket's latest agent run is the test run the user published over.
+    func isPublishedTestRun(_ key: String) -> Bool {
+        guard let entry = agentStates.entries[key], entry.mode == "test" else { return false }
+        return publishedTestRuns[key] == entry.pid
     }
 
     /// The title `handzoff pr` would give a new pull request.
@@ -195,6 +213,7 @@ extension Store {
 
     static let pullRequestMarksKey = "pullRequestMarks"
     static let reactivatedKey = "pullRequestReactivated"
+    static let publishedTestRunsKey = "pullRequestTestRuns"
 
     /// Settles a ticket the way a Jira status does: no undo banner.
     private func settleQuietly(_ ticket: Ticket) {
