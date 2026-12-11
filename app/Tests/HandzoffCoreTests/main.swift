@@ -898,7 +898,13 @@ func testPullRequests() {
 
     // the engine's zsh wrapper holds the pid while a test stack starts
     check(isAgentProcess("/Users/x/.opencode/bin/opencode"), "opencode is an agent")
-    check(isAgentProcess("/bin/zsh") && isAgentProcess("zsh") && isAgentProcess("-zsh"), "the zsh wrapper is an agent")
+    check(isAgentProcess("/bin/zsh", arguments: "zsh /Users/x/.local/bin/handzoff test ABC-1", key: "ABC-1")
+          && isAgentProcess("-zsh", arguments: "/bin/zsh /x/handzoff test ABC-1", key: "ABC-1"),
+          "the zsh wrapper of the ticket is its agent")
+    check(!isAgentProcess("/bin/zsh") && !isAgentProcess("-zsh", arguments: "-zsh", key: "ABC-1"),
+          "a shell that inherited the pid is not")
+    check(!isAgentProcess("zsh", arguments: "zsh /x/handzoff test ABC-12", key: "ABC-1"),
+          "nor the wrapper of another ticket")
     check(!isAgentProcess("/usr/bin/python3"), "a recycled pid is not")
 
     // local files that are handzoff's own never count as unpublished work
