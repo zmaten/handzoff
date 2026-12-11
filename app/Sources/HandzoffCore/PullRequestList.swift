@@ -228,6 +228,18 @@ public extension ListedPullRequest {
         }
     }
 
+    /// The row offers to approve it: the forge asks for the user's review,
+    /// or the author pushed since it. Not a draft, which the forge does not
+    /// let anyone approve, and not while the user has a review of their own
+    /// in progress there.
+    var offersApproval: Bool {
+        guard !pr.draft, !pr.head.isEmpty else { return false }
+        switch reviewState {
+        case .reviewRequested, .reviewAgain, .updated: return true
+        default: return false
+        }
+    }
+
     /// "acme/web #12".
     var reference: String { "\(repository) #\(pr.number)" }
 

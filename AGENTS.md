@@ -124,6 +124,12 @@ Architecture rules worth keeping:
   user already has a pending review (the forge allows one). The app names
   findings by their index in `findings.comments`. `DRY_RUN=1` reads the forge
   and prints the request without sending it.
+- **Approving is submitted, so it asks first.** `handzoff approve
+  OWNER/REPO#N HEAD` (`cmd_approve`) approves at the head the row showed and
+  refuses when the author pushed since or the user has a pending review. The
+  row offers it (`ListedPullRequest.offersApproval`: review requested, asked
+  again, or updated since the user's review; never a draft) behind a
+  confirmation in the panel; a refresh of `pr-list` follows.
 - **The keyboard reads the list, it does not own one.** Keys in the panel come
   from a local event monitor (`PanelKeyboard`), not SwiftUI focus: rows are not
   focusable, and the search field keeps every key it needs for typing.
