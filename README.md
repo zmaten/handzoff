@@ -245,18 +245,19 @@ publish it from the review sheet, or commit and push yourself. A bare
 
 ### Keyboard
 
-| Key | What it does |
-|---|---|
-| `⌃⌥H` | Shows the panel with the first row selected. Pressed again, it hides the panel and returns focus to the previous app. Changeable in Settings → Keyboard. |
-| `↑` `↓` | Move through the search field, the tab bar, then the rows, section headers and fold toggles. |
-| `←` `→` | On the tabs: switch tab. On a row: walk its actions; left of the row is the state icon's action. |
-| `↩` / space | Run the selection. On `…` it opens the row's full menu at the button. |
-| `⌘1`–`⌘4` | Jump to Inbox, Board, PRs, Archive. |
-| `/` or `⌘F` | Go to search. |
-| `esc` | Clear the search, then close the panel. |
-| `⌘K` `⌘R` `⌘,` | Command palette, refresh, Settings. |
+`⌃⌥H` shows the panel from anywhere with the first row selected. Press it
+again to hide the panel; the app you were in gets the keyboard back.
+Settings → Keyboard changes the modifiers or turns the shortcut off.
 
-Arrows and `↩` work in the row's menu as in any menu.
+| Key | In the panel |
+|---|---|
+| `↑` `↓` | Move through the search field, the tabs, then the rows, section headers and fold toggles |
+| `←` `→` | On the tabs: switch tab. On a row: walk its actions; left of the row is the state icon's action (pause, resume, retry) |
+| `↩` or space | Run what is selected: the row's click, an action, a fold. On `…` it opens the row's whole menu, where arrows and `↩` work as in any menu |
+| `/` or `⌘F` | Go to search |
+| `⌘1`–`⌘4` | Jump to Inbox, Board, PRs, Archive |
+| `⌘K` `⌘R` `⌘,` | Command palette, refresh, Settings |
+| `esc` | Clear the search, then close the panel |
 
 ### Pull requests
 
