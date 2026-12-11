@@ -9,7 +9,12 @@ import CoreImage
 // darkened under the panel's rounded shape. The panel is a 2x render, the status item
 // (HANDZOFF_SNAPSHOT_MENUBAR) a transparent 4x one, shown large on purpose.
 //
+//
 //   swift Screenshots/frame.swift <panel.png> <status-item.png> <out.png> [wallpaper.png]
+//
+// For the frames of a sequence (demo.sh): FRAME_PANEL_SLOT=<pixels> reserves
+// that much height for the panel, so every frame has one size whatever its
+// panel's, and FRAME_CAPTION=<text> writes a line under it.
 
 let args = CommandLine.arguments
 guard args.count == 4 || args.count == 5 else {
@@ -22,8 +27,12 @@ let panel = load(args[1])
 let item = load(args[2])
 
 let pw = CGFloat(panel.pixelsWide), ph = CGFloat(panel.pixelsHigh)
+let environment = ProcessInfo.processInfo.environment
+let slot = max(ph, CGFloat(Double(environment["FRAME_PANEL_SLOT"] ?? "") ?? 0))
+let caption = environment["FRAME_CAPTION"] ?? ""
 let margin: CGFloat = 120, barH = CGFloat(item.pixelsHigh), gap: CGFloat = 24
-let W = pw + margin * 2, H = barH + gap + ph + margin
+let captionH: CGFloat = caption.isEmpty ? 0 : 60
+let W = pw + margin * 2, H = barH + gap + slot + margin + captionH
 func canvasRep() -> NSBitmapImageRep {
     NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(W), pixelsHigh: Int(H),
                      bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -73,7 +82,7 @@ NSImage(cgImage: item.cgImage!, size: NSSize(width: iw, height: barH))
     .draw(in: NSRect(x: (W - iw) / 2, y: bar.minY, width: iw, height: barH))
 
 // panel with shadow and rounded corners
-let frame = NSRect(x: margin, y: margin, width: pw, height: ph)
+let frame = NSRect(x: margin, y: margin + captionH + slot - ph, width: pw, height: ph)
 let shape = NSBezierPath(roundedRect: frame, xRadius: 32, yRadius: 32)
 NSGraphicsContext.saveGraphicsState()
 let shadow = NSShadow()
@@ -93,6 +102,20 @@ NSGraphicsContext.restoreGraphicsState()
 let rim = NSBezierPath(roundedRect: frame.insetBy(dx: 1, dy: 1), xRadius: 31, yRadius: 31)
 rim.lineWidth = 2
 NSColor.white.withAlphaComponent(0.14).setStroke(); rim.stroke()
+
+// caption: one line on a dark pill, centred under the panel's slot
+if !caption.isEmpty {
+    let text = NSAttributedString(string: caption, attributes: [
+        .font: NSFont.systemFont(ofSize: 38, weight: .semibold),
+        .foregroundColor: NSColor.white,
+    ])
+    let size = text.size()
+    let pill = NSRect(x: (W - size.width) / 2 - 36, y: (margin + captionH - size.height) / 2 - 20,
+                      width: size.width + 72, height: size.height + 40)
+    NSColor.black.withAlphaComponent(0.72).setFill()
+    NSBezierPath(roundedRect: pill, xRadius: pill.height / 2, yRadius: pill.height / 2).fill()
+    text.draw(at: NSPoint(x: pill.minX + 36, y: pill.minY + 20))
+}
 }
 try! out.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: args[3]))
 print("framed \(args[3]) \(Int(W))x\(Int(H))")
