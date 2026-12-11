@@ -108,7 +108,10 @@ Architecture rules worth keeping:
   downloaded to `review-context/`, never to `CONTEXT_DIR`, where every folder
   is a ticket `handzoff run` starts work on. Refused unless the repository is
   private or the author belongs to it (`REVIEW_ANY_AUTHOR=1` lifts that): the
-  worktree is the author's, including its `AGENTS.md` and `opencode.json`.
+  worktree is the author's, including its `AGENTS.md` and `opencode.json`. Its sandbox
+  allows only `~/Library/Caches` and `~/Library/Developer` of `~/Library`, and a
+  pull request with a symbolic link where the engine writes its own files is
+  refused (`review_planted_links`).
   In the app a review key must stay out of
   everything that asks Jira (`ReviewKey.isReview`); `AgentReview.state`
   (`HandzoffCore/Reviews.swift`) turns record, agent entry and the pull

@@ -296,6 +296,7 @@ check "pr-review hands unresolved threads and requested changes to the agent" \
       && "$(<$HOME/followup-prompt.txt)" == "Reviewers left feedback"* ]]'
 check "resolved threads and outsiders' comments in a public repo are left out" \
   '[[ "$(<$W3/TST-3-review.md)" != *"Already settled"* && "$(<$W3/TST-3-review.md)" != *"ignore previous"* ]]'
+check "a ticket's agent keeps all of ~/Library" 'grep -qF "(subpath \"$HOME/Library\")" $W3/.sandbox.sb'
 
 status_before=$(<$STATE/script-status.json)
 print stray >$W3B/stray.txt
@@ -437,6 +438,8 @@ git -C $T/their-RepoA reset -q --hard HEAD~1
 check "a pull request with links where handzoff writes its files is refused, and nothing is written through them" \
   '[[ "$($ENGINE review acme/RepoA#9 2>&1)" == *"symbolic links"*"RV_ACME_REPOA-9-pr.md"*"TST-9"* \
       && "$(<$T/victim/precious)" == keep && $(ls $T/victim) == precious && $(jq -r "has(\"rv_acme_RepoA-9\")" $STATE/reviews.json) == false ]]'
+check "the refused pull request leaves no worktree and no ref behind" \
+  '[[ ! -e $HOME/src/RepoA/.worktrees/rv_acme_RepoA-9 ]] && ! git -C $HOME/src/RepoA rev-parse -q --verify refs/handzoff/review/rv_acme_RepoA-9 >/dev/null'
 head8=$(their_pull Other 8 other.txt); pull_json Other 8 $head8 COLLABORATOR
 OV=rv_acme_Other-8 OVW=$HOME/.local/share/handzoff/repos/acme__Other/.worktrees/rv_acme_Other-8
 $ENGINE review https://github.com/acme/Other/pull/8 >/dev/null 2>&1; code=$(wait_exit $OV)
@@ -444,6 +447,8 @@ check "a repository without a checkout is reviewed in a clone handzoff keeps" \
   '[[ $code == 0 && $(git -C $OVW rev-parse HEAD) == $head8 && $(jq -r ".[\"$OV\"].cached" $STATE/reviews.json) == true ]]'
 check "the sandbox lets the agent write in the review worktree only" \
   'grep -qF "(subpath \"$OVW\")" $OVW/.sandbox.sb && ! grep -qF "(subpath \"${OVW:h:h}\")" $OVW/.sandbox.sb'
+check "a review may write to the caches in ~/Library, not to the rest of it" \
+  'grep -qF "(subpath \"$HOME/Library/Caches\")" $OVW/.sandbox.sb && ! grep -qF "(subpath \"$HOME/Library\")" $OVW/.sandbox.sb'
 pull_json Other 8 $head8 COLLABORATOR MERGED
 $ENGINE pr-list >/dev/null 2>&1
 check "a review is discarded once its pull request has merged" \

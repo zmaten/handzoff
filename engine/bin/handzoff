@@ -854,10 +854,15 @@ write_opencode_config() { # $1=primary worktree $2=key, rest: every worktree of 
 # them), so every agent also runs inside an OS sandbox: read anywhere, write
 # only within the ticket's worktrees, caches and temp dirs.
 # SANDBOX_WRITE_DIRS (comma list in config.env) adds toolchain caches.
+# A review runs someone else's code, so it gets only the caches in ~/Library:
+# the rest of it (LaunchAgents, Application Support, Preferences) is where a
+# write would outlive the review.
 write_sandbox_profile() { # $1=primary worktree, rest: every worktree of the ticket
   local file="$1/.sandbox.sb" d; shift
-  local -a writable
-  writable=("$@" /private/tmp /private/var/folders /dev "$HOME/Library"
+  local -a writable library
+  library=("$HOME/Library")
+  is_review_key "${file:h:t}" && library=("$HOME/Library/Caches" "$HOME/Library/Developer")
+  writable=("$@" /private/tmp /private/var/folders /dev $library
             "$HOME/.local/share/opencode" "$OC_DIR" "$HOME/.npm" "$HOME/.nuget")
   for d in ${(s:,:)${SANDBOX_WRITE_DIRS:-}}; do writable+=("${${d// /}/#\~/$HOME}"); done
   {
@@ -2179,6 +2184,14 @@ cmd_review() { # $1=OWNER/REPO#N, the address of a pull request, or the key of a
   fi
   head=$(git -C "$wt" rev-parse HEAD)
   links=$(review_planted_links "$wt" "$key" "$(jq -r .ticket <<<"$pr")")
+  if [[ -n "$links" ]]; then
+    # the worktree now holds the links: no review of an earlier head may resume
+    # in it, and a first review has no record that would let it be removed
+    git -C "$checkout" worktree remove --force "$wt" >/dev/null 2>&1 || true
+    git -C "$checkout" update-ref -d "refs/handzoff/review/$key" >/dev/null 2>&1 || true
+    agent_forget "$key"
+    update_reviews_json --arg k "$key" 'del(.[$k])'
+  fi
   [[ -z "$links" ]] || die "$repository#$number contains symbolic links where handzoff writes its own files (${links//$'\n'/, }); writing through them would reach outside the worktree, so it is not reviewed"
   mb=$(git -C "$wt" merge-base "refs/remotes/origin/$base" HEAD 2>/dev/null) || mb="origin/$base"
   # A blobless clone fetches file contents when they are first read, which the
