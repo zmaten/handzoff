@@ -35,6 +35,7 @@ Usage: handzoff <command> [TICKET-KEY] [TEXT]
 
 Setup
   check                 verify dependencies, Jira login and the repo mapping
+  demo                  open the app on a made-up board: a look before anything is set up
   help                  this text
 
 Tickets
@@ -79,6 +80,36 @@ Config: ~/.config/handzoff/config.env (template: engine/config.env.example)
 USAGE
 }
 case "${1:-}" in help|-h|--help) usage; exit 0 ;; esac
+
+# --- demo ----------------------------------------------------------------------
+# `handzoff demo` needs no config, no Jira and no OpenCode, so it runs before
+# any of them is read. It starts a copy of the app's binary from a scratch
+# directory: outside its bundle the copy shares neither the preferences nor the
+# handzoff:// scheme of an installed app. Its data directory is scratch too, and
+# HANDZOFF_CLI points its buttons at `true` instead of this script.
+demo() { # $1=this script; inside a function $0 is the function's name
+  local self=$1 app binary=""
+  # next to this script first (a checkout, a Homebrew prefix), then installed
+  for app in "${HANDZOFF_APP_BUNDLE:-}" "${self:h:h:h}/app/Handzoff.app" "${self:h:h:h:h}/Handzoff.app" \
+             "${HANDZOFF_DEST:-$HOME/Applications}/Handzoff.app" /Applications/Handzoff.app; do
+    if [[ -n "$app" && -x "$app/Contents/MacOS/Handzoff" ]]; then binary="$app/Contents/MacOS/Handzoff"; break; fi
+  done
+  [[ -n "$binary" ]] || die "the demo needs Handzoff.app and found none: run ./install.sh (Homebrew: handzoff-setup) first"
+  pkill -x handzoff-demo 2>/dev/null || true
+  local dir; dir=$(mktemp -d "${TMPDIR:-/tmp}/handzoff-demo.XXXXXX")
+  cp "$binary" "$dir/handzoff-demo"
+  # preferences of an earlier demo: every run starts from the same board
+  defaults delete handzoff-demo >/dev/null 2>&1 || true
+  # a clean environment, as a login item has: nothing of this shell follows the app
+  env -i HOME="$HOME" USER="${USER:-$(id -un)}" LOGNAME="${LOGNAME:-$(id -un)}" \
+    PATH="/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="${TMPDIR:-/tmp}" \
+    HANDZOFF_DEMO=live HANDZOFF_DEMO_DIR="$dir" HANDZOFF_HOME="$dir/home" HANDZOFF_CONFIG="$dir/none.env" \
+    HANDZOFF_CONTEXT_DIR="$dir/context" HANDZOFF_FORCE_OFFLINE=1 HANDZOFF_CLI=/usr/bin/true \
+    "$dir/handzoff-demo" >/dev/null 2>&1 &!
+  info "demo started: a second pair of hands in the menu bar, with a made-up board under it."
+  info "Next walks one ticket from new to merged; the x in its banner quits the demo."
+}
+case "${1:-}" in demo) demo "${0:A}"; exit 0 ;; esac
 
 mkdir -p "$STATE_DIR"
 

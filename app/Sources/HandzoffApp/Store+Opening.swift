@@ -249,7 +249,7 @@ extension Store {
     }
 
     func openJira(_ key: String) {
-        guard let url = URL(string: "https://\(config.site)/browse/\(key)") else { return }
+        guard !Self.liveDemo, let url = URL(string: "https://\(config.site)/browse/\(key)") else { return }
         NSWorkspace.shared.open(url)
     }
 }

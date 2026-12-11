@@ -1,7 +1,9 @@
 # Homebrew formula. This repository doubles as its tap:
 #
 #   brew tap zmaten/handzoff https://github.com/zmaten/handzoff
-#   brew install --HEAD handzoff && handzoff-setup
+#   brew install --HEAD handzoff
+#   handzoff demo     (a look at the app on a made-up board, no setup needed)
+#   handzoff-setup
 #
 # It builds the app and puts `handzoff`, `hz` and `handzoff-setup` on the PATH.
 # Homebrew may not write into a home directory, so `handzoff-setup` (install.sh
@@ -41,6 +43,8 @@ class Handzoff < Formula
 
   def caveats
     <<~EOS
+      A look at the app on a made-up board, before anything is set up:
+        handzoff demo
       Finish the install, and run it again after every upgrade:
         handzoff-setup
       It creates ~/.config/handzoff, copies Handzoff.app into ~/Applications and

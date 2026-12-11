@@ -76,6 +76,16 @@ Architecture rules worth keeping:
   then worktree copies. Pure logic lives in `HandzoffCore` so it is testable;
   `Store` holds UI state and orchestration only.
 
+- **The demo is the real panel with nothing behind it.** `handzoff demo` runs
+  before any config is read. It starts a copy of the app's binary from a scratch
+  directory (outside its bundle the copy has its own preferences and no
+  `handzoff://` scheme) with `HANDZOFF_DEMO=live`, a scratch `HANDZOFF_HOME` and
+  `HANDZOFF_CLI=/usr/bin/true`. `Store.liveDemo` switches refreshes and agent
+  starts off; `Store.demoStory(step:)` is the board, shared with the README
+  GIF (`app/demo.sh`), and `DemoBanner` steps through it. A new way for the app
+  to reach outside (a file it writes, a page it opens) needs a look at what it
+  does there.
+
 ## Gotchas (do not relearn the hard way)
 
 - Headless `opencode run` breaks with desktop-app env: unset

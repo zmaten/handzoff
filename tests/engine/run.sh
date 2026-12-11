@@ -130,6 +130,22 @@ run_phase() { # $1=phase $2=key
 
 print "== cli"
 check "help works without a config" '$ENGINE help >/dev/null 2>&1'
+
+# demo: a copy of the app's binary on scratch paths, with nothing behind its
+# buttons. The stub app writes down the environment it was started with.
+mkdir -p $T/Demo.app/Contents/MacOS $T/tmp
+print -r -- '#!/bin/sh
+env >"$HANDZOFF_DEMO_DIR/env"' >$T/Demo.app/Contents/MacOS/Handzoff
+chmod +x $T/Demo.app/Contents/MacOS/Handzoff
+LEAKED=1 TMPDIR=$T/tmp HANDZOFF_CONFIG=$T/none.env HANDZOFF_HOME=$T/none HANDZOFF_APP_BUNDLE=$T/Demo.app \
+  $ENGINE demo >/dev/null 2>&1; code=$?
+for _ in {1..20}; do demo_env=($T/tmp/handzoff-demo.*/env(N)); (( ${#demo_env} )) && break; sleep 0.2; done
+check "demo starts without a config" '[[ $code == 0 && -f ${demo_env[1]:-/nonexistent} ]]'
+check "demo leaves the real data dir alone" '[[ ! -e $T/none ]]'
+check "demo app runs on scratch paths" \
+  'grep -qx "HANDZOFF_HOME=${demo_env[1]:h}/home" $demo_env && grep -qx "HANDZOFF_CONTEXT_DIR=${demo_env[1]:h}/context" $demo_env'
+check "demo app has no engine behind its buttons" 'grep -qx "HANDZOFF_CLI=/usr/bin/true" $demo_env && grep -qx "HANDZOFF_DEMO=live" $demo_env'
+check "the caller's environment does not follow the demo app" '! grep -q "^LEAKED=" $demo_env'
 check "a key that is not a Jira key is refused" '! $ENGINE analyze ../../etc >/dev/null 2>&1'
 check "the refusal is reported in script-status.json" \
   '[[ $(jq -r .exit $STATE/script-status.json) == 1 && $(jq -r .error $STATE/script-status.json) == *usage* ]]'
