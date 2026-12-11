@@ -27,6 +27,57 @@ extension Store {
                           tickets: all, error: nil)
         ]
         lastRefresh = Date()
+        pullRequestList = autotestPullRequestList(round: round)
+    }
+
+    /// One row per pull request state in the PRs tab, so the churn renders
+    /// every row style; the lists grow, shrink and trade states between rounds.
+    private func autotestPullRequestList(round: Int) -> PullRequestList {
+        func listed(_ number: Int, _ pr: PullRequest, requested: Bool = false,
+                    reviewed: ListedPullRequest.Reviewed = .none, reviewedHead: Bool = false,
+                    ticket: String = "") -> ListedPullRequest {
+            ListedPullRequest(pr, repository: "acme/\(pr.repo)", author: "author\(number % 3)",
+                              updatedAt: "2026-01-0\(1 + number % 9)T00:00:00Z", additions: number * 7,
+                              deletions: number, files: 1 + number % 5, ticket: ticket,
+                              requested: requested, reviewed: reviewed, reviewedHead: reviewedHead)
+        }
+        func pr(_ number: Int, draft: Bool = false, checks: PullRequest.Checks = .pass,
+                review: PullRequest.Review = .reviewRequired, mergeable: PullRequest.Mergeable = .mergeable,
+                threads: Int = 0, answered: Bool = false) -> PullRequest {
+            PullRequest(repo: number % 2 == 0 ? "web" : "api", number: number,
+                        title: "round \(round) pull request \(number)", draft: draft, checks: checks,
+                        review: review, mergeable: mergeable, threads: threads, answered: answered)
+        }
+        let mine = [
+            listed(1, pr(1, checks: .fail), ticket: "TST-PR-BLOCKED"),
+            listed(2, pr(2, mergeable: .conflicting)),
+            listed(3, pr(3, review: .changesRequested), ticket: "TST-PR-FEEDBACK"),
+            listed(4, pr(4, threads: 3)),
+            listed(5, pr(5, review: .approved)),
+            listed(6, pr(6, checks: .pending)),
+            listed(7, pr(7), ticket: "TST-PR-OPEN"),
+            listed(8, pr(8, review: .changesRequested, answered: true)),
+            listed(9, pr(9, draft: true, checks: PullRequest.Checks.none, review: PullRequest.Review.none),
+                   ticket: "TST-99"),
+        ]
+        let review = [
+            listed(11, pr(11), reviewed: .pending),
+            listed(12, pr(12), requested: true, reviewed: .changesRequested),
+            listed(13, pr(13, draft: true), requested: true),
+            listed(14, pr(14), reviewed: .changesRequested),
+            listed(15, pr(15), reviewed: .commented, reviewedHead: true, ticket: "TST-IDLE"),
+            listed(16, pr(16, review: .approved), reviewed: .approved, reviewedHead: true),
+        ]
+        // drop a different row each round and turn the lists around, so rows
+        // are inserted, removed and re-ordered while the tab is on screen
+        var list = PullRequestList(
+            mine: mine.enumerated().filter { $0.offset != round % mine.count }.map(\.element),
+            review: review.enumerated().filter { $0.offset != round % review.count }.map(\.element))
+        if round % 2 == 1 { list.mine.reverse(); list.review.reverse() }
+        list.syncedAt = "2026-01-01T00:00:00Z"
+        list.truncated = round % 3 == 0
+        list.error = round % 5 == 0 ? "gh: could not connect" : ""
+        return list
     }
 
     /// One row per tone, so the autotest renders and churn-tests every row

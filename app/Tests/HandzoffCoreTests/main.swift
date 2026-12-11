@@ -260,6 +260,8 @@ testOpenCodeModels()
 testContractFixtures()
 testSVGPath()
 testPullRequests()
+testPullRequestList()
+testPanelNavigation()
 
 print("== \(T.passed) passed, \(T.failures) failed ==")
 exit(T.failures == 0 ? 0 : 1)
@@ -622,6 +624,28 @@ func testContractFixtures() {
     checkEqual(waiting?.need, nil, "a pull request waiting for review asks nothing of you")
     checkEqual(waiting?.ticketState, .inReview, "waiting on others")
 
+    // pr-list.json: the user's own pull requests and the ones they review
+    let list = PullRequestList.load(from: dir)
+    checkEqual([list.login, list.syncedAt, list.error], ["me", "2026-01-02T03:04:05Z", ""], "list header")
+    checkEqual(list.truncated, true, "a search with more results than the limit is marked as cut")
+    checkEqual(list.mine.map(\.id), ["acme/web#21", "acme/tools#22", "acme/tools#23"], "own pull requests")
+    checkEqual(list.mine.map(\.ticket), ["ABC-7", "", "XYZ-9"],
+               "ticket: a mapped project in any case, none for a bare UTF-8, a key leading the title")
+    checkEqual(list.mine.first?.pr.title, #"Export "CSV""#, "listed title survives escaping")
+    checkEqual(list.mine.first.map { [$0.pr.repo, $0.repository, $0.author] }, ["web", "acme/web", "me"],
+               "repository by name and with its owner")
+    checkEqual(list.mine.first.map { [$0.additions, $0.deletions, $0.files] }, [10, 2, 3], "size")
+    checkEqual(list.mine.map(\.ownState), [.failingChecks, .draft, .waitingForReview], "own states")
+    checkEqual(list.review.map(\.pr.number), [31, 32, 36, 33, 34, 35],
+               "requested first; a pull request both requested and reviewed is listed once")
+    checkEqual(list.review.map(\.reviewState),
+               [.reviewRequested, .reviewAgain, .reviewRequested, .waitingOnAuthor, .updated, .approved],
+               "review states")
+    checkEqual(list.review.first { $0.pr.number == 36 }.map { "\($0.association) \($0.fork)" }, "none true",
+               "an outsider's pull request from a fork is marked")
+    checkEqual(list.review.first { $0.pr.number == 31 }?.updatedAt, "2026-01-02T03:04:05Z", "update time")
+    checkEqual(list.needsYouCount, 5, "failing checks, three requests and one update need the user")
+
     // script-status.json
     let statusData = FileManager.default.contents(atPath: dir + "/script-status.json") ?? Data()
     let status = try? JSONDecoder().decode(ScriptStatus.self, from: statusData)
@@ -919,4 +943,121 @@ func testPullRequests() {
     // the pipeline meter: a pull request closes the implement phase
     checkEqual(PhaseSegments(progress: TicketState.progress(for: .inReview)), PhaseSegments(done: 2, active: nil),
                "in review: two phases done")
+}
+
+// ---- The user's pull request list ----
+func testPullRequestList() {
+    func own(_ pr: PullRequest) -> ListedState { ListedPullRequest(pr, repository: "acme/web").ownState }
+    checkEqual(own(PullRequest(repo: "web", number: 1, checks: .fail, review: .changesRequested)), .failingChecks,
+               "own: failing checks lead")
+    checkEqual(own(PullRequest(repo: "web", number: 1, mergeable: .conflicting)), .conflicts, "own: conflict")
+    checkEqual(own(PullRequest(repo: "web", number: 1, review: .changesRequested)), .changesRequested,
+               "own: changes requested")
+    checkEqual(own(PullRequest(repo: "web", number: 1, threads: 2)), .comments(2), "own: open comments")
+    checkEqual(own(PullRequest(repo: "web", number: 1, checks: .pass, review: .approved)), .readyToMerge,
+               "own: ready to merge")
+    checkEqual(own(PullRequest(repo: "web", number: 1, checks: .pending)), .checksRunning, "own: checks running")
+    checkEqual(own(PullRequest(repo: "web", number: 1, draft: true, checks: .pending)), .draft,
+               "own: a draft is a draft whatever its checks do")
+    checkEqual(own(PullRequest(repo: "web", number: 1, draft: true, checks: .fail)), .failingChecks,
+               "own: a draft with failing checks still needs fixing")
+    checkEqual(own(PullRequest(repo: "web", number: 1, review: .changesRequested, answered: true)), .answered,
+               "own: answered feedback waits on the reviewer")
+    checkEqual(own(PullRequest(repo: "web", number: 1)), .waitingForReview, "own: waiting for review")
+
+    func review(requested: Bool = false, _ reviewed: ListedPullRequest.Reviewed = .none,
+                head: Bool = false) -> ListedState {
+        ListedPullRequest(PullRequest(repo: "web", number: 1), repository: "acme/web", requested: requested,
+                          reviewed: reviewed, reviewedHead: head).reviewState
+    }
+    checkEqual(review(requested: true), .reviewRequested, "review: first request")
+    checkEqual(review(requested: true, .approved, head: true), .reviewAgain, "review: asked again after a review")
+    checkEqual(review(requested: true, .pending), .draftReview, "review: an unsubmitted review comes first")
+    checkEqual(review(.changesRequested), .updated, "review: pushed since the user asked for changes")
+    checkEqual(review(.commented, head: true), .waitingOnAuthor, "review: nothing pushed since the comments")
+    checkEqual(review(.dismissed), .updated, "review: a dismissed review wants another look")
+    checkEqual(review(.approved), .approved, "review: an approval stands although more was pushed")
+    check(ListedState.reviewRequested.needsYou && ListedState.updated.needsYou && ListedState.failingChecks.needsYou,
+          "requests, updates and failures need the user")
+    check(!ListedState.approved.needsYou && !ListedState.waitingOnAuthor.needsYou && !ListedState.draft.needsYou
+          && !ListedState.waitingForReview.needsYou, "what waits on others does not")
+    checkEqual(ListedState.comments(1).label, "1 unresolved comment", "singular comment")
+
+    // order: what needs the user, then the most recently updated
+    func at(_ number: Int, _ time: String, requested: Bool = false,
+            _ reviewed: ListedPullRequest.Reviewed = .none) -> ListedPullRequest {
+        ListedPullRequest(PullRequest(repo: "web", number: number), repository: "acme/web", updatedAt: time,
+                          requested: requested, reviewed: reviewed)
+    }
+    let list = PullRequestList(mine: [], review: [
+        at(1, "2026-01-01T00:00:00Z", .approved),
+        at(2, "2026-01-02T00:00:00Z", requested: true),
+        at(3, "2026-01-05T00:00:00Z", requested: true),
+        at(4, "2026-01-03T00:00:00Z", requested: true, .commented),
+    ])
+    checkEqual(list.sortedReview.map(\.pr.number), [4, 3, 2, 1], "repeated requests, requests by recency, the rest")
+    checkEqual(list.needsYouCount, 3, "needs-you count")
+    check(PullRequestList.load(from: "/nonexistent").isEmpty, "a missing file is an empty list")
+
+    let sized = ListedPullRequest(PullRequest(repo: "web", number: 12, title: "Fix login", branch: "fix/abc-1"),
+                                  repository: "acme/web", author: "alice", additions: 10, deletions: 2,
+                                  files: 1, ticket: "ABC-1")
+    checkEqual(sized.reference, "acme/web #12", "reference")
+    checkEqual(sized.size, "1 file, +10 −2", "size wording")
+    check(sized.matches("LOGIN") && sized.matches("alice") && sized.matches("abc-1") && sized.matches("#12")
+          && sized.matches("acme/"), "search reads title, author, ticket, number and repository")
+    check(!sized.matches("billing"), "search misses what is not there")
+
+    let now = ISO8601DateFormatter().date(from: "2026-01-10T12:00:00Z")!
+    func age(_ iso: String) -> String { ShortAge.text(since: iso, now: now) }
+    checkEqual([age("2026-01-10T11:59:40Z"), age("2026-01-10T11:15:00Z"), age("2026-01-10T07:00:00Z"),
+                age("2026-01-07T12:00:00Z"), age("2025-12-01T12:00:00Z"), age("2024-01-01T00:00:00Z"),
+                age("2026-01-11T00:00:00Z"), age("yesterday")],
+               ["now", "45m", "5h", "3d", "5w", "2y", "now", ""], "short ages")
+}
+
+func testPanelNavigation() {
+    let stops = [NavStop(id: "a", actions: 2, leading: true), NavStop(id: "header"), NavStop(id: "b", actions: 1)]
+    func move(_ direction: NavDirection, _ id: String?, _ slot: Int = 0, last: Int? = nil,
+              in list: [NavStop]? = nil) -> NavMove {
+        PanelNavigation.move(direction, from: id.map { NavCursor(id: $0, slot: slot) },
+                             in: list ?? stops, lastIndex: last)
+    }
+    func at(_ id: String, _ slot: Int = 0) -> NavMove { .cursor(NavCursor(id: id, slot: slot)) }
+
+    checkEqual(move(.down, nil), at("a"), "down with nothing selected takes the first stop")
+    checkEqual(move(.up, nil), .leave, "up with nothing selected leaves the list")
+    checkEqual(move(.down, nil, in: []), .stay, "an empty list has nowhere to go")
+    checkEqual(move(.down, "a"), at("header"), "down steps to the next stop")
+    checkEqual(move(.down, "a", 2), at("header"), "leaving a row drops its action")
+    checkEqual(move(.down, "b"), .stay, "the last stop is the end")
+    checkEqual(move(.up, "b"), at("header"), "up steps back")
+    checkEqual(move(.up, "a"), .leave, "up from the first stop leaves the list")
+
+    checkEqual(move(.right, "a"), at("a", 1), "right enters the actions")
+    checkEqual(move(.right, "a", 2), .stay, "right stops at the last action")
+    checkEqual(move(.left, "a", 1), at("a", 0), "left returns to the row")
+    checkEqual(move(.left, "a"), at("a", -1), "left of the row is its leading action")
+    checkEqual(move(.left, "a", -1), .stay, "nothing lies left of the leading action")
+    checkEqual(move(.left, "b"), .stay, "a row without a leading action stays put")
+    checkEqual(move(.right, "header"), .stay, "a header has no actions")
+
+    // the selected row was settled and left the list
+    checkEqual(move(.down, "gone", last: 1), at("header"), "down resumes where the vanished stop was")
+    checkEqual(move(.down, "gone", last: 9), at("b"), "…clamped to the end")
+    checkEqual(move(.up, "gone", last: 1), at("a"), "up resumes above it")
+    checkEqual(move(.up, "gone", last: 0), .leave, "…or leaves when it was first")
+    checkEqual(move(.down, "gone"), at("a"), "with no remembered place it starts over")
+
+    checkEqual([PanelNavigation.tab(.right, from: 0, count: 4), PanelNavigation.tab(.right, from: 3, count: 4),
+                PanelNavigation.tab(.left, from: 0, count: 4), PanelNavigation.tab(.left, from: 2, count: 4),
+                PanelNavigation.tab(.down, from: 2, count: 4)],
+               [1, 3, 0, 1, 2], "tabs step left and right and stop at the ends")
+
+    checkEqual(GlobalShortcut.stored(nil), .controlOption, "the default shortcut")
+    checkEqual(GlobalShortcut.stored("nonsense"), .controlOption, "an unknown stored value falls back")
+    checkEqual(GlobalShortcut.stored("off").carbonModifiers, nil, "off registers nothing")
+    checkEqual(GlobalShortcut.controlOption.carbonModifiers, 0x1800, "control + option")
+    checkEqual(GlobalShortcut.hyper.carbonModifiers, 0x1B00, "all four modifiers")
+    checkEqual(Set(GlobalShortcut.allCases.map(\.label)).count, GlobalShortcut.allCases.count, "distinct labels")
 }

@@ -30,7 +30,7 @@ functionality straight to `main`.
 | Data | Location (override) |
 |---|---|
 | Config | `~/.config/handzoff/config.env` (`HANDZOFF_CONFIG`) |
-| State: `agents.json` as `{KEY: {pid, exit, files}}`, `sessions.json`, `prs.json` as `{KEY: [pull request per repo]}`, `stack-ports`, `ui_*` | `~/.local/share/handzoff/state` (`HANDZOFF_HOME`, `HANDZOFF_STATE`) |
+| State: `agents.json` as `{KEY: {pid, exit, files}}`, `sessions.json`, `prs.json` as `{KEY: [pull request per repo]}`, `pr-list.json` as `{mine: [...], review: [...]}`, `stack-ports`, `ui_*` | `~/.local/share/handzoff/state` (`HANDZOFF_HOME`, `HANDZOFF_STATE`) |
 | Isolated OpenCode session store | `~/.local/share/handzoff/opencode` |
 | Ticket context | `$WORKSPACE_ROOT/.jira-context` (`HANDZOFF_CONTEXT_DIR`, `state/ui_context`) |
 | jarkdown working dir (its `.env` with the Jira token, mode 600) | `~/.local/share/handzoff/jarkdown` |
@@ -71,6 +71,29 @@ Architecture rules worth keeping:
   the archive afterwards. `HANDZOFF_SNAPSHOT_SHEET=<png>` (with
   `HANDZOFF_AUTOTEST=1`, optional `HANDZOFF_SNAPSHOT_SHEET_KEY`) renders the
   review sheet, which the board snapshot does not cover.
+- **The PRs tab reads the forge, not the tickets.** `handzoff pr-list` runs
+  three searches in one request (`forge_list_query`: written by the user,
+  review requested, reviewed by the user) and writes `state/pr-list.json`,
+  polled like `pr-sync` with its own error log; a failed refresh keeps the last
+  lists and records why in `error`. `prs.json` stays keyed by ticket and is not
+  involved. Both files share one record (`FORGE_PR_JQ`); `ListedPullRequest`
+  (`HandzoffCore/PullRequestList.swift`) adds what a list needs and
+  `ListedState` turns a record into a row state. The forge drops a review
+  request once a review is submitted, so "the author pushed since your review"
+  comes from comparing the reviewed commit with the head (`reviewedHead`), not
+  from the request. Only the user's own pull requests ask for review threads:
+  the forge bills each thread as a lookup.
+- **The keyboard reads the list, it does not own one.** Keys in the panel come
+  from a local event monitor (`PanelKeyboard`), not SwiftUI focus: rows are not
+  focusable, and the search field keeps every key it needs for typing.
+  `PanelView.stops()` lists what the cursor can rest on from the same helpers
+  the views draw with (`shownGroups`, `boardMatches`, `placeholder`); a new
+  kind of row or header needs a stop there, its `.id`, and a `CursorHighlight`.
+  Movement is `PanelNavigation` (`HandzoffCore`, tested). A ticket row runs its
+  own action when `activation` changes, so menus and confirmations use the
+  row's installed state. The global shortcut is a Carbon hot key
+  (`GlobalHotKey`, no Accessibility permission), stored in UserDefaults
+  (`GlobalShortcut.key`) and not registered by the autotest or the demo.
 - **Generated ticket files** (analysis, summary, test report, question) are
   located through `TicketArtifact` in the app — central context copy first,
   then worktree copies. Pure logic lives in `HandzoffCore` so it is testable;
@@ -118,6 +141,13 @@ Architecture rules worth keeping:
 - **A function that ends in `[[ … ]] && cmd` returns 1 when the test is false,**
   and under `set -e` that kills the script at the call site. End such
   functions with `return 0` or use `if`.
+- **An app that vanishes a few minutes after an install was killed, not
+  crashed.** `open` passes its environment on, so an app relaunched from a
+  coding agent's shell carried that session's markers (`T3CODE_THREAD_ID`), and
+  the agent's host stopped it as a leftover process when the session ended: no
+  crash report, and `log show` has launchd's "exited due to SIGKILL | sent by
+  …". `install.sh` therefore launches with `env -i`. Check that line before
+  suspecting the code (`/usr/bin/log`: zsh has a `log` builtin).
 - `build-app.sh` aborts silently on compile errors — always confirm the
   "built:" line before launching
 - `UNUserNotificationCenter` requires a bundle; bare SPM binary must guard
@@ -213,10 +243,32 @@ DONE:
   `PR_JIRA_STATUS`, `PR_CLEANUP_MERGED`, `PR_FIX_PROMPT`, `PR_REVIEW_PROMPT`
   (config.env only, not in the Settings sheet yet).
 
+- ✅ PRs tab, phase 1: `handzoff pr-list` → `state/pr-list.json`; the tab lists
+  pull requests to review and the user's own, each led by what needs the user;
+  a row opens the pull request, its chip finds the ticket; a new review request
+  is announced. `PR_LIST_FILTER` narrows the search (config.env only).
+
+- ✅ Keyboard: `⌃⌥H` (Settings → Keyboard) shows and hides the panel; arrows
+  walk search → tabs → rows → a row's actions, Return runs the selection,
+  `⌘1`–`⌘4` switch tabs, Escape clears the search and then closes. The
+  autotest walks the cursor while rows churn; `HANDZOFF_SNAPSHOT_CURSOR=<stop>[:<slot>]`
+  puts it in the snapshot.
+
 BACKLOG:
+- PRs tab, agent-assisted review (decided 2026-12-11): a review key shaped like
+  a ticket key plus `state/reviews.json`, with `repos_for` resolving it, so the
+  agent machinery is reused; a detached worktree from `pull/N/head` in the
+  user's clone, else in a blobless clone handzoff keeps under its data dir;
+  the linked Jira ticket as context; findings as JSON with a fixed shape,
+  shown in a sheet; posted on a click as a pending review the user finishes on
+  GitHub (comments on lines outside the diff move to the review body, or the
+  forge rejects the whole review); re-review of the new range after a push;
+  offered for members and collaborators by default, pull request text treated
+  as data. Then: adopting an own pull request without a ticket, the filter in
+  the Settings sheet, Raycast.
 - Pull requests, next steps: post the agent's reply notes to the review
   threads; rebase on conflicts; opt-in automatic fix rounds with a cap; the PR
-  settings in the Settings sheet; pull requests waiting for the user's review
+  settings in the Settings sheet
 - Brainstorm making the product universal — Windows support, work-management
   tools beyond Jira, monetization options
 - Re-attempt richer hover styling (accent highlight) incrementally, verifying

@@ -49,6 +49,7 @@ extension Store {
             "API-244": [PullRequest(repo: "api", number: 98, review: .changesRequested, threads: 2)],
         ])
         unpublishedKeys = []
+        pullRequestList = Self.demoPullRequestList()
 
         let archived = [
             Ticket(key: "WEB-377", summary: "Broken avatar upload on Safari", status: "Done", statusCategory: "Done"),
@@ -70,5 +71,45 @@ extension Store {
         lastError = nil
         isOffline = false
         lastRefresh = Date()
+    }
+
+    /// The PRs tab of the made-up board: as fictional as its tickets.
+    static func demoPullRequestList() -> PullRequestList {
+        func ago(_ hours: Double) -> String {
+            ISO8601DateFormatter().string(from: Date().addingTimeInterval(-hours * 3600))
+        }
+        func listed(_ repository: String, _ number: Int, _ title: String, hours: Double, author: String = "",
+                    ticket: String = "", files: Int = 4, lines: (Int, Int) = (86, 12), draft: Bool = false,
+                    checks: PullRequest.Checks = .pass, review: PullRequest.Review = .reviewRequired,
+                    threads: Int = 0, requested: Bool = false,
+                    reviewed: ListedPullRequest.Reviewed = .none, reviewedHead: Bool = false) -> ListedPullRequest {
+            ListedPullRequest(
+                PullRequest(repo: String(repository.split(separator: "/").last ?? ""), number: number,
+                            title: title, draft: draft, checks: checks, review: review, threads: threads),
+                repository: repository, author: author, updatedAt: ago(hours), additions: lines.0,
+                deletions: lines.1, files: files, ticket: ticket, requested: requested, reviewed: reviewed,
+                reviewedHead: reviewedHead)
+        }
+        var list = PullRequestList(
+            mine: [
+                listed("acme/web", 214, "Password reset links expire too early", hours: 5, ticket: "WEB-389"),
+                listed("acme/api", 98, "Flaky login test on CI", hours: 26, ticket: "API-244",
+                       review: .changesRequested, threads: 2),
+                listed("acme/tools", 31, "Move the deploy scripts to Node 22", hours: 70, files: 9,
+                       lines: (140, 96), draft: true, checks: PullRequest.Checks.none, review: PullRequest.Review.none),
+            ],
+            review: [
+                listed("acme/web", 221, "Show the delivery estimate in the cart", hours: 2, author: "mira",
+                       ticket: "WEB-430", files: 18, lines: (412, 57), requested: true),
+                listed("acme/api", 102, "Cache the product search results", hours: 7, author: "jonas",
+                       ticket: "API-251", files: 6, lines: (133, 20), requested: true,
+                       reviewed: .changesRequested),
+                listed("acme/web", 209, "Lazy-load the order history", hours: 30, author: "ana",
+                       ticket: "WEB-402", files: 11, lines: (240, 88), reviewed: .commented),
+                listed("acme/api", 97, "Trim whitespace in coupon codes", hours: 52, author: "jonas",
+                       files: 2, lines: (9, 3), review: .approved, reviewed: .approved, reviewedHead: true),
+            ])
+        list.syncedAt = ago(0)
+        return list
     }
 }

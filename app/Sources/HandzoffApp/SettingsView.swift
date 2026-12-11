@@ -18,6 +18,7 @@ struct SettingsView: View {
     @UState private var analyzePrompt = ""
     @UState private var testPrompt = ""
     @AppStorage(PanelOpacity.key) private var panelOpacity = PanelOpacity.default
+    @AppStorage(GlobalShortcut.key) private var globalShortcut = GlobalShortcut.default.rawValue
 
     var body: some View {
         ScrollView {
@@ -47,6 +48,19 @@ struct SettingsView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
+                }
+
+                section("Keyboard") {
+                    Picker("Show Handzoff from anywhere", selection: $globalShortcut) {
+                        ForEach(GlobalShortcut.allCases) { shortcut in
+                            Text(shortcut.label).tag(shortcut.rawValue)
+                        }
+                    }
+                    .font(.caption)
+                    .controlSize(.small)
+                    Text("Applies right away, without Save. In the panel: ↑ ↓ through search, tabs and rows; ← → switch tabs or walk a row's actions; ↩ run; / search; ⌘1–4 tabs; esc close.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
 
                 section("Tuning") {

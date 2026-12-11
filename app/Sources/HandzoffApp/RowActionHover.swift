@@ -7,7 +7,10 @@ import SwiftUI
 struct RowActionHover: ViewModifier {
     /// Highlight colour; pick one that contrasts with the hovered row.
     var tint: Color = .white
-    @UState private var over = false
+    /// The keyboard cursor is on this action: drawn like the pointer over it.
+    var focused = false
+    @UState private var pointerOver = false
+    private var over: Bool { pointerOver || focused }
 
     func body(content: Content) -> some View {
         content
@@ -23,12 +26,12 @@ struct RowActionHover: ViewModifier {
             )
             .contentShape(Rectangle())
             .animation(.easeOut(duration: 0.12), value: over)
-            .onHover { over = $0 }
+            .onHover { pointerOver = $0 }
     }
 }
 
 extension View {
-    func rowActionHover(tint: Color = .white) -> some View {
-        modifier(RowActionHover(tint: tint))
+    func rowActionHover(tint: Color = .white, focused: Bool = false) -> some View {
+        modifier(RowActionHover(tint: tint, focused: focused))
     }
 }

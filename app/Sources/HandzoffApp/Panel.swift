@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import HandzoffCore
 
@@ -25,11 +26,15 @@ private struct PanelMetricsKey: PreferenceKey {
 }
 
 private enum PanelMode: String, CaseIterable, Identifiable {
-    case inbox, board, archive
+    case inbox, board, prs, archive
     var id: String { rawValue }
 }
 
 struct PanelView: View {
+    /// Key presses in the panel window; nil where no window feeds any.
+    var keyboard: PanelKeyboard?
+    /// Opened from the keyboard: the first row starts selected.
+    var startsSelected = false
     /// Called with the height the window needs to show every ticket without
     /// scrolling. Nil when the view is hosted somewhere that can't resize.
     var onResizeContent: ((CGFloat) -> Void)?
@@ -48,6 +53,17 @@ struct PanelView: View {
     @UState private var expandedQueued: Set<String> = []
     @FocusState private var searchFocused: Bool
     @UState private var onlineMode = false
+    /// The keyboard cursor; nil while the search field has the keyboard or
+    /// nothing is selected.
+    @UState private var cursor: NavCursor?
+    /// Position of the cursor among the stops when it was last set.
+    @UState private var cursorIndex: Int?
+    /// The keyboard is on the tab bar, between the search field and the list:
+    /// left and right switch tabs.
+    @UState private var onTabs = false
+    /// Bumped when Return is pressed on a ticket row: the row under the
+    /// cursor runs its own action, with its own state at hand.
+    @UState private var activation = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -158,16 +174,15 @@ struct PanelView: View {
                 modeButton(.inbox, title: "Inbox",
                            count: searching ? matchCount(.inbox) : store.inboxCount)
                 modeButton(.board, title: "Board", count: searching ? matchCount(.board) : nil)
+                modeButton(.prs, title: "PRs",
+                           count: searching ? matchCount(.prs) : store.pullRequestList.needsYouCount)
                 modeButton(.archive, title: "Archive", count: searching ? matchCount(.archive) : nil)
             }
             .padding(2)
             .background(RoundedRectangle(cornerRadius: 7).fill(Color.secondary.opacity(0.12)))
             .padding(.horizontal, 8)
             .padding(.top, 4)
-            if !onlineMode && viewMode == .board && !searching
-                && store.sections.isEmpty
-                && store.manualSectionTickets.isEmpty
-                && store.snoozedTickets.isEmpty {
+            if placeholder == .noSections {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("No sections configured")
                         .font(.callout)
@@ -177,24 +192,23 @@ struct PanelView: View {
                         .font(.callout)
                 }
                 .padding(12)
-            } else if !onlineMode && viewMode == .inbox && !searching && store.inboxCount == 0 {
+            } else if placeholder == .inboxClear {
                 Text(inboxEmptyText)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(12)
-            } else if !onlineMode && viewMode == .archive && !searching
-                        && store.settledArchiveTickets.isEmpty {
+            } else if placeholder == .archiveEmpty {
                 Text("Archive is empty.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(12)
-            } else if !onlineMode && viewMode == .board
-                        && store.sectionResults.isEmpty && !store.sections.isEmpty {
+            } else if placeholder == .loading {
                 Text("Loading tickets…")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(12)
             } else {
+                ScrollViewReader { scroller in
                 ScrollView {
                     VStack(spacing: 2) {
                         if onlineMode {
@@ -203,6 +217,7 @@ struct PanelView: View {
                             switch viewMode {
                             case .inbox: inboxView
                             case .board: localTickets
+                            case .prs: pullRequestsView
                             case .archive: archiveView
                             }
                             if searching { otherTabMatches }
@@ -221,6 +236,11 @@ struct PanelView: View {
                         key: PanelMetricsKey.self,
                         value: PanelMetrics(total: 0, scroll: geo.size.height, content: 0))
                 })
+                // the cursor never leaves the visible part of the list
+                .onChange(of: cursor?.id) { id in
+                    if let id { scroller.scrollTo(id) }
+                }
+                }
             }
             if let undo = store.settleUndo {
                 HStack(spacing: 8) {
@@ -242,6 +262,8 @@ struct PanelView: View {
                 Button {
                     store.refreshLocal()
                     Task { await store.refreshJira() }
+                    store.syncPullRequests()
+                    store.syncPullRequestList()
                 } label: {
                     // icon-only so it matches the settings button exactly; the
                     // last-refresh time lives in the tooltip
@@ -250,6 +272,7 @@ struct PanelView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .keyboardShortcut("r", modifiers: .command)
                 .help(lastRefreshTooltip)
 
                 ModelPickerButton(title: store.selectedModel,
@@ -274,7 +297,8 @@ struct PanelView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .help("Settings")
+                .keyboardShortcut(",", modifiers: .command)
+                .help("Settings (⌘,)")
             }
             .padding(8)
         }
@@ -323,10 +347,241 @@ struct PanelView: View {
                 .hidden()
         )
         .background(
-            Button("") { searchFocused = true }
+            Button("") { focusSearch() }
                 .keyboardShortcut("f", modifiers: .command)
                 .hidden()
         )
+        .onReceive(keyPresses) { handle($0) }
+        .onAppear {
+            guard cursor == nil, let index = Self.initialCursor(startsSelected) else { return }
+            let stops = stops()
+            guard !stops.isEmpty else { return }
+            let stop = stops[min(index.stop, stops.count - 1)].nav
+            cursor = NavCursor(id: stop.id, slot: min(index.slot, stop.actions))
+            cursorIndex = min(index.stop, stops.count - 1)
+        }
+    }
+
+    private var keyPresses: AnyPublisher<PanelKey, Never> {
+        keyboard?.keys.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()
+    }
+
+    /// Which stop starts selected: the first one when the panel was opened
+    /// from the keyboard. `HANDZOFF_SNAPSHOT_CURSOR=<stop>[:<slot>]` picks one
+    /// for the autotest snapshot.
+    private static func initialCursor(_ startsSelected: Bool) -> (stop: Int, slot: Int)? {
+        if let raw = ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT_CURSOR"] {
+            let parts = raw.split(separator: ":").compactMap { Int($0) }
+            if let stop = parts.first { return (max(stop, 0), parts.count > 1 ? parts[1] : 0) }
+        }
+        return startsSelected ? (0, 0) : nil
+    }
+
+    /// What the list area shows in place of the list.
+    private enum Placeholder {
+        case noSections, inboxClear, archiveEmpty, loading
+    }
+
+    private var placeholder: Placeholder? {
+        guard !onlineMode else { return nil }
+        if viewMode == .board && !searching && store.sections.isEmpty
+            && store.manualSectionTickets.isEmpty && store.snoozedTickets.isEmpty {
+            return .noSections
+        }
+        if viewMode == .inbox && !searching && store.inboxCount == 0 { return .inboxClear }
+        if viewMode == .archive && !searching && store.settledArchiveTickets.isEmpty { return .archiveEmpty }
+        if viewMode == .board && store.sectionResults.isEmpty && !store.sections.isEmpty { return .loading }
+        return nil
+    }
+
+    // MARK: Keyboard
+
+    /// One stop of the keyboard cursor. Ticket rows run their own actions
+    /// (`run` is nil, see `activation`); every other stop is run from here.
+    private struct Stop {
+        let nav: NavStop
+        var run: ((Int) -> Void)?
+    }
+
+    /// The cursor's slot on the stop `id`, nil when the cursor is elsewhere.
+    private func slot(_ id: String) -> Int? {
+        cursor?.id == id ? cursor?.slot : nil
+    }
+
+    /// Every stop of the list on screen, top to bottom. Built from the same
+    /// helpers as the views, so the cursor only visits what is drawn.
+    private func stops() -> [Stop] {
+        guard placeholder == nil else { return [] }
+        func ticketStops(_ tickets: [Ticket], _ section: String) -> [Stop] {
+            tickets.map {
+                let row = ticketRow($0, section: section)
+                return Stop(nav: NavStop(id: Self.stopID(section, $0.key), actions: row.keyboardActions.count,
+                                         leading: row.hasLeadingAction))
+            }
+        }
+        func sectionStops(_ tickets: [Ticket], _ section: String) -> [Stop] {
+            shownGroups(tickets, sectionKey: section).flatMap { group -> [Stop] in
+                let fold = group.fold == nil ? [] : [Stop(nav: NavStop(id: Self.foldID(section, group.title))) { _ in
+                    toggleQueued(section)
+                }]
+                return fold + ticketStops(group.shown, section)
+            }
+        }
+        func header(_ id: UUID) -> Stop {
+            Stop(nav: NavStop(id: Self.headerID(id))) { _ in store.toggleSectionCollapsed(id) }
+        }
+        if onlineMode {
+            guard store.searchError == nil else { return [] }
+            return store.searchResults.map { ticket in
+                Stop(nav: NavStop(id: Self.stopID("search", ticket.key))) { _ in
+                    if !store.isLocal(ticket.key) { store.addTicket(ticket) }
+                }
+            }
+        }
+        switch viewMode {
+        case .inbox:
+            return ticketStops(store.sortedByUrgency(inboxMatches(query)), "inbox")
+        case .archive:
+            return ticketStops(store.sortedByUrgency(archiveMatches(query)), "archive")
+        case .prs:
+            let list = store.pullRequestList
+            func rows(_ section: String, _ rows: [ListedPullRequest],
+                      _ state: KeyPath<ListedPullRequest, ListedState>) -> [Stop] {
+                let matching = rows.filter { query.isEmpty || $0.matches(query) }
+                let ordered = matching.filter { $0[keyPath: state].needsYou }
+                    + matching.filter { !$0[keyPath: state].needsYou }
+                return ordered.map { listed in
+                    let ticket = store.ticketKey(for: listed)
+                    return Stop(nav: NavStop(id: Self.stopID(section, listed.id), actions: ticket == nil ? 0 : 1)) { slot in
+                        if slot == 1, let ticket { showTicket(ticket) } else { store.openPullRequest(listed.pr) }
+                    }
+                }
+            }
+            return rows("review", list.sortedReview, \.reviewState) + rows("mine", list.sortedMine, \.ownState)
+        case .board:
+            let (results, manual, snoozed) = boardMatches(query)
+            var stops: [Stop] = []
+            for result in results {
+                let collapsed = result.section.collapsible
+                    && store.collapsedSections.contains(result.section.id)
+                if result.section.collapsible { stops.append(header(result.section.id)) }
+                if result.error == nil && !collapsed {
+                    stops += sectionStops(store.sortedByUrgency(result.tickets), result.section.id.uuidString)
+                }
+            }
+            if !manual.isEmpty { stops += sectionStops(store.sortedByUrgency(manual), "manual") }
+            if !snoozed.isEmpty {
+                let id = Store.snoozedSection.id
+                stops.append(header(id))
+                if !store.collapsedSections.contains(id) {
+                    stops += sectionStops(store.sortedByUrgency(snoozed), id.uuidString)
+                }
+            }
+            return stops
+        }
+    }
+
+    private static func stopID(_ section: String, _ key: String) -> String { "row/\(section)/\(key)" }
+    private static func headerID(_ id: UUID) -> String { "header/\(id.uuidString)" }
+    private static func foldID(_ section: String, _ group: String) -> String { "fold/\(section)/\(group)" }
+
+    private func handle(_ key: PanelKey) {
+        switch key {
+        case let .tab(index):
+            guard PanelMode.allCases.indices.contains(index) else { return }
+            switchMode(PanelMode.allCases[index])
+        case .search:
+            focusSearch()
+        case .escape:
+            // first the search, then the panel
+            if searchText.isEmpty { keyboard?.onClose() } else { searchText = "" }
+        case .activate:
+            let stops = stops()
+            // Return on a tab steps into its list
+            if onTabs { move(.down, in: stops); return }
+            guard let cursor, let stop = stops.first(where: { $0.nav.id == cursor.id }) else {
+                // the selected row left the list: select its successor, run nothing
+                move(.down, in: stops)
+                return
+            }
+            if let run = stop.run { run(cursor.slot) } else { activation += 1 }
+        case let .move(direction):
+            move(direction, in: stops())
+        }
+    }
+
+    /// The arrow chain, top to bottom: search field, tab bar, list.
+    private func move(_ direction: NavDirection, in stops: [Stop]) {
+        if searchFocused {
+            // only the down arrow leaves the field
+            guard direction == .down else { return }
+            focusTabs()
+            return
+        }
+        if onTabs {
+            switch direction {
+            case .up:
+                focusSearch()
+                return
+            case .left, .right:
+                let modes = PanelMode.allCases
+                let index = modes.firstIndex(of: viewMode) ?? 0
+                let next = modes[PanelNavigation.tab(direction, from: index, count: modes.count)]
+                if next != viewMode { showMode(next) }
+                return
+            case .down:
+                break
+            }
+        }
+        let navs = stops.map(\.nav)
+        switch PanelNavigation.move(direction, from: onTabs ? nil : cursor, in: navs,
+                                    lastIndex: cursorIndex) {
+        case let .cursor(next):
+            onTabs = false
+            cursor = next
+            cursorIndex = navs.firstIndex { $0.id == next.id }
+        case .leave:
+            focusTabs()
+        case .stay:
+            break
+        }
+    }
+
+    private func focusSearch() {
+        cursor = nil
+        cursorIndex = nil
+        onTabs = false
+        searchFocused = true
+    }
+
+    private func focusTabs() {
+        cursor = nil
+        cursorIndex = nil
+        searchFocused = false
+        keyboard?.endEditing()
+        onTabs = true
+    }
+
+    /// A tab chosen by a click or its shortcut: the keyboard starts over in
+    /// the new list.
+    private func switchMode(_ mode: PanelMode) {
+        searchFocused = false
+        keyboard?.endEditing()
+        onTabs = false
+        showMode(mode)
+    }
+
+    private func showMode(_ mode: PanelMode) {
+        viewMode = mode
+        cursor = nil
+        cursorIndex = nil
+        // the list is only as fresh as the last poll; looking at it asks again
+        if mode == .prs { store.syncPullRequestList(atMostEvery: 60) }
+    }
+
+    private func toggleQueued(_ sectionKey: String) {
+        if expandedQueued.contains(sectionKey) { expandedQueued.remove(sectionKey) }
+        else { expandedQueued.insert(sectionKey) }
     }
 
     private func modeButton(_ mode: PanelMode, title: String, count: Int?) -> some View {
@@ -334,8 +589,7 @@ struct PanelView: View {
         // a tab with no search hits fades so the ones with hits stand out
         let dimmed = searching && count == 0 && !selected
         return Button {
-            viewMode = mode
-            searchFocused = false
+            switchMode(mode)
         } label: {
             HStack(spacing: 5) {
                 Text(title)
@@ -358,9 +612,11 @@ struct PanelView: View {
             .padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: 5)
                 .fill(selected ? Color.secondary.opacity(0.26) : Color.clear))
+            .background(CursorHighlight(shown: onTabs && selected, cornerRadius: 5))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help("\(title) (⌘\((PanelMode.allCases.firstIndex(of: mode) ?? 0) + 1))")
     }
 
     private func matches(_ ticket: Ticket, _ query: String) -> Bool {
@@ -406,6 +662,9 @@ struct PanelView: View {
         switch mode {
         case .inbox: return Set(inboxMatches(query).map(\.key)).count
         case .archive: return Set(archiveMatches(query).map(\.key)).count
+        case .prs:
+            let list = store.pullRequestList
+            return (list.review + list.mine).count { $0.matches(query) }
         case .board:
             let board = boardMatches(query)
             let keys = board.results.flatMap(\.tickets).map(\.key)
@@ -419,7 +678,7 @@ struct PanelView: View {
     @ViewBuilder
     private var otherTabMatches: some View {
         let others: [(PanelMode, String, Int)] = [
-            (.inbox, "Inbox"), (.board, "Board"), (.archive, "Archive"),
+            (.inbox, "Inbox"), (.board, "Board"), (.prs, "PRs"), (.archive, "Archive"),
         ].compactMap { mode, title in
             guard mode != viewMode else { return nil }
             let count = matchCount(mode)
@@ -474,6 +733,8 @@ struct PanelView: View {
                                       cached: result.cachedAt != nil)
                     }
                     .buttonStyle(.plain)
+                    .background(CursorHighlight(shown: slot(Self.headerID(result.section.id)) != nil))
+                    .id(Self.headerID(result.section.id))
                 } else {
                     sectionHeader(result.section.name, tickets: tickets,
                                   cached: result.cachedAt != nil)
@@ -511,6 +772,8 @@ struct PanelView: View {
                           chevron: collapsed ? "chevron.right" : "chevron.down")
         }
         .buttonStyle(.plain)
+        .background(CursorHighlight(shown: slot(Self.headerID(id)) != nil))
+        .id(Self.headerID(id))
         if !collapsed {
             sectionRows(sorted, sectionKey: id.uuidString)
         }
@@ -530,7 +793,7 @@ struct PanelView: View {
             let usual = Self.usualStatus(sorted)
             // the tab already names the list; the header keeps only the counts
             sectionHeader("Needs you", tickets: sorted, showCount: false, showTitle: false)
-            ForEach(sorted) { row($0, usualStatus: usual) }
+            ForEach(sorted) { row($0, usualStatus: usual, section: "inbox") }
         }
     }
 
@@ -546,8 +809,135 @@ struct PanelView: View {
         } else {
             let sorted = store.sortedByUrgency(tickets)
             sectionHeader("Archive", tickets: sorted, showCount: false, showStates: false)
-            sectionRows(sorted, grouped: false)
+            sectionRows(sorted, grouped: false, sectionKey: "archive")
         }
+    }
+
+    /// The user's pull requests on the forge: the ones waiting for their
+    /// review first, then their own. Each list leads with what needs them.
+    @ViewBuilder
+    private var pullRequestsView: some View {
+        let list = store.pullRequestList
+        let review = list.sortedReview.filter { query.isEmpty || $0.matches(query) }
+        let mine = list.sortedMine.filter { query.isEmpty || $0.matches(query) }
+        if !list.error.isEmpty {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                Text(list.syncedAt.isEmpty
+                     ? "GitHub could not be read: \(list.error)"
+                     : "Showing the last list GitHub gave. \(list.error)")
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+            }
+            .font(.caption)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(6)
+        }
+        if review.isEmpty && mine.isEmpty {
+            Text(pullRequestsEmptyText)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(6)
+        } else {
+            if !review.isEmpty {
+                pullRequestSection("To review", section: "review", review, state: \.reviewState, showsAuthor: true)
+            }
+            if !mine.isEmpty {
+                pullRequestSection("Mine", section: "mine", mine, state: \.ownState, showsAuthor: false)
+            }
+            if list.truncated {
+                Text("Long lists are cut: only the most recently updated pull requests are shown.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 6)
+            }
+        }
+    }
+
+    private var pullRequestsEmptyText: String {
+        let list = store.pullRequestList
+        if !query.isEmpty { return "No matching pull requests" }
+        if !list.error.isEmpty { return "" }
+        return list.syncedAt.isEmpty ? "Loading pull requests…" : "No open pull requests."
+    }
+
+    /// One list of the PRs tab, its rows grouped like a board section's: who
+    /// must act next.
+    @ViewBuilder
+    private func pullRequestSection(_ title: String, section: String, _ rows: [ListedPullRequest],
+                                    state: KeyPath<ListedPullRequest, ListedState>,
+                                    showsAuthor: Bool) -> some View {
+        let yours = rows.filter { $0[keyPath: state].needsYou }
+        let others = rows.filter { !$0[keyPath: state].needsYou }
+        HStack(spacing: 6) {
+            Text(title.uppercased())
+                .font(.caption2.weight(.semibold))
+                .tracking(0.4)
+                .foregroundStyle(.secondary)
+            Text("\(rows.count)")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Spacer()
+        }
+        .padding(.top, 12)
+        .padding(.bottom, 4)
+        .padding(.horizontal, 8)
+        if !yours.isEmpty {
+            groupCaption("Needs you", count: yours.count, fold: nil, toggle: {})
+            ForEach(yours) { pullRequestRow($0, state: $0[keyPath: state], showsAuthor: showsAuthor, section: section) }
+        }
+        if !others.isEmpty {
+            groupCaption("Waiting on others", count: others.count, fold: nil, toggle: {})
+            ForEach(others) { pullRequestRow($0, state: $0[keyPath: state], showsAuthor: showsAuthor, section: section) }
+        }
+    }
+
+    private func pullRequestRow(_ listed: ListedPullRequest, state: ListedState,
+                                showsAuthor: Bool, section: String) -> some View {
+        let ticket = store.ticketKey(for: listed)
+        let id = Self.stopID(section, listed.id)
+        return PullRequestRow(
+            listed: listed,
+            state: state,
+            ticket: ticket,
+            showsAuthor: showsAuthor,
+            age: ShortAge.text(since: listed.updatedAt),
+            onOpen: { store.openPullRequest(listed.pr) },
+            onTicket: { if let ticket { showTicket(ticket) } },
+            onCopyLink: {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(listed.pr.url, forType: .string)
+            },
+            cursor: slot(id)
+        )
+        .id(id)
+    }
+
+    /// Finds a ticket in the panel: searches for its key and switches to the
+    /// first tab that has it. A ticket the panel does not hold opens in Jira.
+    private func showTicket(_ key: String) {
+        let board = boardMatches(key)
+        let target: PanelMode?
+        if !inboxMatches(key).isEmpty {
+            target = .inbox
+        } else if board.results.contains(where: { !$0.tickets.isEmpty }) || !board.manual.isEmpty
+                    || !board.snoozed.isEmpty {
+            target = .board
+        } else if !archiveMatches(key).isEmpty {
+            target = .archive
+        } else {
+            target = nil
+        }
+        guard let target else {
+            store.openJira(key)
+            return
+        }
+        searchText = key
+        viewMode = target
     }
 
     @ViewBuilder
@@ -590,8 +980,10 @@ struct PanelView: View {
                 SearchResultRow(
                     ticket: ticket,
                     added: store.isLocal(ticket.key),
-                    onAdd: { store.addTicket(ticket) }
+                    onAdd: { store.addTicket(ticket) },
+                    selected: slot(Self.stopID("search", ticket.key)) != nil
                 )
+                .id(Self.stopID("search", ticket.key))
             }
         }
     }
@@ -659,27 +1051,43 @@ struct PanelView: View {
     /// …). The "Not started" group folds its plain queued rows; new tickets
     /// stay visible. Archive passes `grouped: false` — it is one group.
     @ViewBuilder
-    private func sectionRows(_ tickets: [Ticket], grouped: Bool = true, sectionKey: String = "") -> some View {
+    private func sectionRows(_ tickets: [Ticket], grouped: Bool = true, sectionKey: String) -> some View {
         let usual = Self.usualStatus(tickets)
         if !grouped {
-            ForEach(tickets) { row($0, usualStatus: usual) }
+            ForEach(tickets) { row($0, usualStatus: usual, section: sectionKey) }
         } else {
-            ForEach(rowGroups(tickets)) { group in
-                let queued = group.tickets.filter { store.state(for: $0) == .idle }
-                let foldable = group.title == "Not started"
-                    && queued.count > Self.queuedFoldThreshold && !searching
-                let expanded = expandedQueued.contains(sectionKey)
-                groupCaption(group.title, count: group.tickets.count,
-                             fold: foldable ? (hidden: queued.count, expanded: expanded) : nil,
-                             toggle: {
-                                 if expanded { expandedQueued.remove(sectionKey) }
-                                 else { expandedQueued.insert(sectionKey) }
-                             })
-                let shown = foldable && !expanded
-                    ? group.tickets.filter { store.state(for: $0) != .idle }
-                    : group.tickets
-                ForEach(shown) { row($0, usualStatus: usual) }
+            ForEach(shownGroups(tickets, sectionKey: sectionKey)) { group in
+                groupCaption(group.title, count: group.count, fold: group.fold,
+                             selected: slot(Self.foldID(sectionKey, group.title)) != nil,
+                             toggle: { toggleQueued(sectionKey) })
+                    .id(Self.foldID(sectionKey, group.title))
+                ForEach(group.shown) { row($0, usualStatus: usual, section: sectionKey) }
             }
+        }
+    }
+
+    /// A row group as the list draws it: its caption, whether it folds, and
+    /// the rows left visible. Shared with the keyboard cursor's `stops`.
+    private struct ShownGroup: Identifiable {
+        let title: String
+        let count: Int
+        let fold: (hidden: Int, expanded: Bool)?
+        let shown: [Ticket]
+        var id: String { title }
+    }
+
+    private func shownGroups(_ tickets: [Ticket], sectionKey: String) -> [ShownGroup] {
+        rowGroups(tickets).map { group in
+            let queued = group.tickets.filter { store.state(for: $0) == .idle }
+            let foldable = group.title == "Not started"
+                && queued.count > Self.queuedFoldThreshold && !searching
+            let expanded = expandedQueued.contains(sectionKey)
+            return ShownGroup(
+                title: group.title, count: group.tickets.count,
+                fold: foldable ? (hidden: queued.count, expanded: expanded) : nil,
+                shown: foldable && !expanded
+                    ? group.tickets.filter { store.state(for: $0) != .idle }
+                    : group.tickets)
         }
     }
 
@@ -687,6 +1095,7 @@ struct PanelView: View {
     /// rows' text column. A folded group offers to show what it hides.
     private func groupCaption(_ title: String, count: Int,
                               fold: (hidden: Int, expanded: Bool)?,
+                              selected: Bool = false,
                               toggle: @escaping () -> Void) -> some View {
         HStack(spacing: 5) {
             Text(title)
@@ -710,6 +1119,7 @@ struct PanelView: View {
                     .padding(.vertical, 2)
                     // a capsule so the fold reads as a control, not a caption
                     .background(Capsule().fill(Color.secondary.opacity(0.16)))
+                    .background(CursorHighlight(shown: selected, cornerRadius: 9))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -829,7 +1239,12 @@ struct PanelView: View {
         .contentShape(Rectangle())
     }
 
-    private func row(_ ticket: Ticket, usualStatus: String? = nil) -> some View {
+    private func row(_ ticket: Ticket, usualStatus: String? = nil, section: String) -> some View {
+        ticketRow(ticket, usualStatus: usualStatus, section: section)
+            .id(Self.stopID(section, ticket.key))
+    }
+
+    private func ticketRow(_ ticket: Ticket, usualStatus: String? = nil, section: String) -> TicketRow {
         TicketRow(
             ticket: ticket,
             state: store.state(for: ticket),
@@ -903,7 +1318,9 @@ struct PanelView: View {
             onOpenPullRequest: { store.openPullRequests(ticket) },
             onFixChecks: { store.fixFailingChecks(ticket) },
             onAddressReview: { store.addressReviewComments(ticket) },
-            quietStatus: usualStatus != nil && ticket.status == usualStatus
+            quietStatus: usualStatus != nil && ticket.status == usualStatus,
+            cursor: slot(Self.stopID(section, ticket.key)),
+            activation: activation
         )
     }
 }
@@ -912,6 +1329,7 @@ struct SearchResultRow: View {
     let ticket: Ticket
     let added: Bool
     let onAdd: () -> Void
+    var selected = false
 
     var body: some View {
         HStack(spacing: 8) {
@@ -938,6 +1356,7 @@ struct SearchResultRow: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.06)))
+        .background(CursorHighlight(shown: selected))
     }
 }
 
@@ -1001,11 +1420,81 @@ struct TicketRow: View {
     /// The ticket's Jira status is the one most of its section shares; the
     /// pill would only repeat it, so it collapses.
     var quietStatus: Bool = false
+    /// The keyboard cursor, when it is on this row: 0 = the row, -1 = the
+    /// state icon's action, 1…n = the n-th visible action.
+    var cursor: Int?
+    /// Changes when Return is pressed; the row under the cursor then runs
+    /// what the cursor is on.
+    var activation = 0
     // HANDZOFF_SNAPSHOT_HOVER=1 renders every row hovered, so the autotest
     // snapshot can show the hover state
-    @UState private var hovering = ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT_HOVER"] == "1"
+    @UState private var pointerOver = ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT_HOVER"] == "1"
     @UState private var shimmer = false
     @UState private var pendingDelete: Bool?   // nil = none, true = worktrees, false = row
+    @UState private var menuAnchor = MenuAnchorBox()
+
+    /// Under the pointer or the keyboard cursor: either reveals the actions.
+    private var hovering: Bool { pointerOver || cursor != nil }
+
+    /// The action buttons a row can show, in the order they are drawn.
+    enum Action {
+        case analyze, implement, test, publish, prompt, settle, more
+    }
+
+    /// The actions visible for the row's state: what the right arrow walks.
+    var keyboardActions: [Action] {
+        var actions: [Action] = []
+        if showAnalyze { actions.append(.analyze) }
+        if showImplement { actions.append(.implement) }
+        if showTest { actions.append(.test) }
+        if showPublish { actions.append(.publish) }
+        actions.append(.prompt)
+        if showSettle { actions.append(.settle) }
+        actions.append(.more)
+        return actions
+    }
+
+    private func focused(_ action: Action) -> Bool {
+        guard let cursor, keyboardActions.indices.contains(cursor - 1) else { return false }
+        return keyboardActions[cursor - 1] == action
+    }
+
+    /// The state icon doubles as the row's next action (pause, resume, retry,
+    /// implement): what the left arrow reaches.
+    var hasLeadingAction: Bool {
+        working || pausedState || failed || state == .analyzed || state == .inconclusive
+    }
+
+    private func runLeadingAction() {
+        if state == .analyzed { onImplement() }
+        else if failed { onRetry() }
+        else if state == .inconclusive { onTest() }
+        else if working || pausedState { onPauseToggle() }
+    }
+
+    /// Return on the row: the same as a click on whatever the cursor is on.
+    private func runCursor() {
+        guard let cursor else { return }
+        if cursor == 0 { onTap(); return }
+        if cursor < 0 { runLeadingAction(); return }
+        guard keyboardActions.indices.contains(cursor - 1) else { return }
+        switch keyboardActions[cursor - 1] {
+        case .analyze: onAnalyze()
+        case .implement: onImplement()
+        case .test: onTest()
+        case .publish: onPublish()
+        case .prompt: onPrompt()
+        case .settle: onToggleSettled()
+        // from the keyboard the menu is the whole right-click menu, opened
+        // at the button rather than at the pointer
+        case .more:
+            let entries = primaryMenuEntries + [.divider] + moreMenuEntries
+            let anchor = menuAnchor
+            // not from here: this runs inside a view update, where a menu
+            // tracks the keyboard but never draws its window
+            DispatchQueue.main.async { RowMenuEntry.popUp(entries, at: anchor.view) }
+        }
+    }
 
     private var working: Bool {
         state == .implementing || state == .analyzing || state == .testing
@@ -1036,16 +1525,15 @@ struct TicketRow: View {
             // finished analysis — otherwise it stays the plain state symbol
             Button(action: {
                 guard hovering else { return }
-                if state == .analyzed { onImplement() }
-                else if failed { onRetry() }
-                else if state == .inconclusive { onTest() }
-                else if working || pausedState { onPauseToggle() }
+                runLeadingAction()
             }) {
                 Image(systemName: hoverIcon)
                     .font(.callout)
                     .foregroundStyle(state.color)
                     .frame(width: 18, height: 18)
-                    .background(Circle().fill(state.color.opacity(hasHoverAction ? 0.16 : 0)))
+                    .background(Circle().fill(state.color.opacity(hasHoverAction ? (cursor == -1 ? 0.34 : 0.16) : 0)))
+                    .overlay(Circle().stroke(state.color.opacity(cursor == -1 ? 0.9 : 0), lineWidth: 1)
+                        .padding(-2))
             }
             .buttonStyle(.plain)
             .opacity(settled ? 0.4 : 1)
@@ -1162,33 +1650,33 @@ struct TicketRow: View {
             HStack(spacing: 2) {
                 Button(action: onAnalyze) { Image(systemName: "doc.text.magnifyingglass") }
                     .buttonStyle(.plain)
-                    .rowActionHover(tint: .primary)
+                    .rowActionHover(tint: .primary, focused: focused(.analyze))
                     .help("Analyze")
                     .rowActionShown(showAnalyze)
                 Button(action: onImplement) { Image(systemName: "hammer") }
                     .buttonStyle(.plain)
-                    .rowActionHover(tint: .primary)
+                    .rowActionHover(tint: .primary, focused: focused(.implement))
                     .help("Implement")
                     .rowActionShown(showImplement)
                 Button(action: onTest) { Image(systemName: "testtube.2") }
                     .buttonStyle(.plain)
-                    .rowActionHover(tint: .primary)
+                    .rowActionHover(tint: .primary, focused: focused(.test))
                     .help("Run tests")
                     .rowActionShown(showTest)
                 Button(action: onPublish) { Image(systemName: "arrow.triangle.pull") }
                     .buttonStyle(.plain)
-                    .rowActionHover(tint: .primary)
+                    .rowActionHover(tint: .primary, focused: focused(.publish))
                     .help(publishTitle)
                     .rowActionShown(showPublish)
                 Button(action: onPrompt) { Image(systemName: "text.bubble") }
                     .buttonStyle(.plain)
-                    .rowActionHover(tint: .primary)
+                    .rowActionHover(tint: .primary, focused: focused(.prompt))
                     .help("Prompt the agent")
                 Button(action: onToggleSettled) {
                     Image(systemName: settled ? "checkmark.rectangle.stack.fill" : "checkmark.rectangle.stack")
                 }
                 .buttonStyle(.plain)
-                .rowActionHover(tint: .primary)
+                .rowActionHover(tint: .primary, focused: focused(.settle))
                 .help(settled ? "Unsettle" : "Settle")
                 .rowActionShown(showSettle)
                 // A SwiftUI Menu here is a live native pop-up button: every row
@@ -1201,7 +1689,8 @@ struct TicketRow: View {
                     Image(systemName: "ellipsis.circle")
                 }
                 .buttonStyle(.plain)
-                .rowActionHover(tint: .primary)
+                .rowActionHover(tint: .primary, focused: focused(.more))
+                .background(MenuAnchor(box: menuAnchor).allowsHitTesting(false))
                 .help("More actions")
             }
             .buttonStyle(RowActionStyle())
@@ -1251,12 +1740,14 @@ struct TicketRow: View {
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .allowsHitTesting(false)
                 RoundedRectangle(cornerRadius: 6)
-                    .fill(Color.primary.opacity(hovering ? 0.07 : 0))
+                    .fill(Color.primary.opacity(pointerOver ? 0.07 : 0))
+                CursorHighlight(shown: cursor != nil)
             }
         }
         .contentShape(Rectangle())
-        .onHover { hovering = $0 }
+        .onHover { pointerOver = $0 }
         .onTapGesture { onTap() }
+        .onChange(of: activation) { _ in runCursor() }
         .contextMenu {
             RowMenuContent(entries: primaryMenuEntries + [.divider] + moreMenuEntries)
         }
@@ -1468,10 +1959,7 @@ struct TicketRow: View {
     }
 
     /// The state icon doubles as the row's next action on hover.
-    private var hasHoverAction: Bool {
-        hovering && (working || pausedState || failed || state == .analyzed
-                     || state == .inconclusive)
-    }
+    private var hasHoverAction: Bool { hovering && hasLeadingAction }
 
     private var hoverIcon: String {
         guard hovering else { return state.symbol }
@@ -1615,11 +2103,18 @@ indirect enum RowMenuEntry {
         .submenu(title: title, enabled: enabled, children: children)
     }
 
-    /// Shows the entries as a native menu at the pointer. The menu is built
-    /// once and never updated while open.
+    /// Shows the entries as a native menu: under `anchor` when one is given
+    /// (the keyboard opened it), else at the pointer. The menu is built once
+    /// and never updated while open.
     @MainActor
-    static func popUp(_ entries: [RowMenuEntry]) {
-        nsMenu(entries).popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    static func popUp(_ entries: [RowMenuEntry], at anchor: NSView? = nil) {
+        let menu = nsMenu(entries)
+        guard let anchor, anchor.window != nil else {
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+            return
+        }
+        let below = anchor.isFlipped ? anchor.bounds.maxY + 4 : anchor.bounds.minY - 4
+        menu.popUp(positioning: nil, at: NSPoint(x: anchor.bounds.minX, y: below), in: anchor)
     }
 
     @MainActor
