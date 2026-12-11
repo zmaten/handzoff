@@ -509,6 +509,7 @@ final class Store: ObservableObject {
                 if newList != self.pullRequestList, !Self.usesMadeUpData {
                     self.pullRequestList = newList
                     self.announceReviewRequests()
+                    self.announceOwnFeedback()
                 }
                 if !Self.usesMadeUpData {
                     if newReviews != self.reviews { self.reviews = newReviews }

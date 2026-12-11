@@ -1691,7 +1691,7 @@ forge_projects() {
 # The three searches of one refresh, as a single request. Only the user's own
 # pull requests need their review threads (see FORGE_PR_CORE).
 forge_list_query() {
-  local extra='createdAt additions deletions changedFiles authorAssociation author{login} repository{name nameWithOwner isPrivate}'
+  local extra='createdAt additions deletions changedFiles authorAssociation author{login} repository{name nameWithOwner isPrivate} labels(first:10){nodes{name color}}'
   jq -rn --arg f "is:pr is:open ${PR_LIST_FILTER} sort:updated-desc" --argjson n "$PR_LIST_LIMIT" \
         --arg mine "$FORGE_PR_CORE reviewThreads(first:30)$FORGE_PR_THREADS $extra" \
         --arg other "$FORGE_PR_CORE $extra" '
@@ -1706,7 +1706,9 @@ forge_list_query() {
 #
 # `ticket` is the Jira key a pull request names (FORGE_TICKET_JQ). `private`
 # and `association` say whether its text can be trusted to an agent: see
-# cmd_review.
+# cmd_review. `lastReview*` is the newest review by someone else; with
+# `feedbackAt` it tells the app when a reviewer last spoke, which is what it
+# announces on the user's own pull requests.
 #
 # A pull request in `review` carries the user's own latest review (`reviewed`)
 # and whether that review saw the commit now at the head (`reviewedHead`): a
@@ -1716,8 +1718,15 @@ forge_list_query() {
 forge_list_parse() {
   jq -c --arg now "$1" --argjson projects "$(forge_projects)" --argjson limit "$PR_LIST_LIMIT" "$FORGE_PR_JQ$FORGE_TICKET_JQ"'
     def listed($me):
-      forge_pr(.repository.name; $me)
-      + { repository: .repository.nameWithOwner,
+      # the newest review someone else submitted, whatever it said
+      ([(.latestReviews.nodes // [])[] | select((.author.login // "") != $me)]
+       | max_by(.submittedAt // "")) as $last
+      | forge_pr(.repository.name; $me)
+      + { lastReviewBy: ($last.author.login // ""),
+          lastReviewState: (($last.state // "") | ascii_downcase),
+          lastReviewAt: ($last.submittedAt // ""),
+          labels: [(.labels.nodes // [])[] | {name, color: (.color // "")}],
+          repository: .repository.nameWithOwner,
           private: (.repository.isPrivate // false),
           author: (.author.login // ""),
           association: ((.authorAssociation // "none") | ascii_downcase),
@@ -2384,8 +2393,10 @@ case "${1:-run}" in
         --argjson failing "$(list_node 21 acme/web me feat/abc-7-export 'Export "CSV"' \
             '{"commits":{"nodes":[{"commit":{"committedDate":"2026-01-02T00:00:00Z","statusCheckRollup":{"state":"FAILURE"}}}]}}')" \
         --argjson unmapped "$(list_node 22 acme/tools me chore/bump-2 'Bump the UTF-8 tables' '{"isDraft":true}')" \
-        --argjson titled "$(list_node 23 acme/tools me patch-1 'fix(api): [XYZ-9] crash on start')" \
-        --argjson asked "$(list_node 31 acme/web alice feat/ABC-31 'ABC-31 Login redirect')" \
+        --argjson titled "$(list_node 23 acme/tools me patch-1 'fix(api): [XYZ-9] crash on start' \
+            '{"latestReviews":{"nodes":[{"state":"APPROVED","submittedAt":"2026-01-02T00:00:00Z","author":{"login":"bob"},"commit":{"oid":"0123abc"}},{"state":"COMMENTED","submittedAt":"2026-01-04T00:00:00Z","author":{"login":"alice"},"commit":{"oid":"0123abc"}},{"state":"COMMENTED","submittedAt":"2026-01-05T00:00:00Z","author":{"login":"me"},"commit":{"oid":"0123abc"}}]}}')" \
+        --argjson asked "$(list_node 31 acme/web alice feat/ABC-31 'ABC-31 Login redirect' \
+            '{"labels":{"nodes":[{"name":"work-in-progress","color":"0052cc"},{"name":"needs \"QA\"","color":"FBCA04"}]}}')" \
         --argjson again "$(list_node 32 acme/web alice feat/ABC-32 'Paging' "$(my_review CHANGES_REQUESTED 0000old)")" \
         --argjson waiting "$(list_node 33 acme/web bob fix/OTHER-3 'Typo' "$(my_review COMMENTED 0123abc)")" \
         --argjson moved "$(list_node 34 acme/web bob fix/ABC-34 'Retry' "$(my_review CHANGES_REQUESTED 0000old)")" \

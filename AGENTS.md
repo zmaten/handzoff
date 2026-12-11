@@ -83,7 +83,15 @@ Architecture rules worth keeping:
   request once a review is submitted, so "the author pushed since your review"
   comes from comparing the reviewed commit with the head (`reviewedHead`), not
   from the request. Only the user's own pull requests ask for review threads:
-  the forge bills each thread as a lookup.
+  the forge bills each thread as a lookup. Two things in the list are
+  announced, each against marks kept in UserDefaults so the first list only
+  takes stock: a new request for the user's review (`announceReviewRequests`)
+  and new feedback on the user's own pull requests (`announceOwnFeedback`,
+  `FeedbackNews`: the later of `feedbackAt` and `lastReviewAt` grew). The
+  second is the one place that announces what reviewers say, for a ticket's
+  pull requests too: `reviewPullRequests` then keeps quiet about changes
+  requested and comments (`feedbackIsAnnouncedFromList`) and still announces
+  failing checks, conflicts, ready to merge and merged under the ticket's key.
 - **An agent review is a ticket run with another key.** `handzoff review
   OWNER/REPO#N` (`cmd_review`) runs under a key shaped like a ticket key
   (`rv_acme_web-12`, lower case, so no Jira key collides) and `repos_for`

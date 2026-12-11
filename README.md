@@ -291,7 +291,15 @@ see, not only the ones mapped to a Jira project. Each list leads with what
 needs you. A review counts as waiting for you when it was requested, requested
 again, or when the author pushed after your last review. Click a row to open
 the pull request in the browser, or its ticket chip to find the ticket in the
-panel. Narrow the lists with `PR_LIST_FILTER`, for example `org:acme`.
+panel. A row shows the pull request's labels, each with a dot in its colour;
+what does not fit is cut, and the tooltip lists them all. The search finds
+labels too. Narrow the lists with `PR_LIST_FILTER`, for example `org:acme`.
+
+Two things raise a notification, also when they happened while the app was not
+running: a pull request that newly asks for your review (requested, requested
+again, or pushed to after your review), and new feedback on a pull request of
+yours (a review of any kind, or a reviewer's comment on an open thread). Click
+the notification to open the pull request.
 
 A pull request waiting for your review can go to an agent first: hover its row
 and click the sparkles button, or run `handzoff review OWNER/REPO#NUMBER`. The

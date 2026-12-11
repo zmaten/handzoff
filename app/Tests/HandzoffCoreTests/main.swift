@@ -647,6 +647,22 @@ func testContractFixtures() {
     checkEqual(list.review.first { $0.pr.number == 31 }?.updatedAt, "2026-01-02T03:04:05Z", "update time")
     checkEqual(list.needsYouCount, 5, "failing checks, three requests and one update need the user")
     check(list.review.allSatisfy { !$0.isPrivate }, "a public repository is not private")
+    let titled = list.mine.first { $0.pr.number == 23 }
+    checkEqual(titled.map { [$0.lastReviewBy, $0.lastReviewState, $0.lastReviewAt] },
+               ["alice", "commented", "2026-01-04T00:00:00Z"],
+               "the newest review by someone else; the user's own later one does not count")
+    checkEqual(list.mine.first?.lastReviewAt, "", "nobody reviewed")
+    let labelled = list.review.first { $0.pr.number == 31 }
+    checkEqual(labelled?.labels.map(\.name), ["work-in-progress", #"needs "QA""#], "labels, in the forge's order")
+    checkEqual(labelled?.labelList, #"Labels: work-in-progress, needs "QA""#, "labels as one line")
+    check(labelled?.matches("in-progress") == true && labelled?.matches("qa") == true, "search reads labels")
+    check(list.mine.allSatisfy { $0.labels.isEmpty && $0.labelList.isEmpty }, "no labels, nothing to say")
+    checkEqual(PullRequestLabel("x", color: "FBCA04").rgb.map { [$0.red, $0.green, $0.blue].map { Int($0 * 255 + 0.5) } },
+               [251, 202, 4], "a label's colour, whatever its case")
+    check(PullRequestLabel("x", color: "#0052cc").rgb != nil && PullRequestLabel("x", color: "nope").rgb == nil
+          && PullRequestLabel("x").rgb == nil, "a colour that cannot be read is none")
+    checkEqual(ListedPullRequest(PullRequest(repo: "web", number: 1), repository: "acme/web",
+                                 labels: [PullRequestLabel("bug")]).labelList, "Label: bug", "one label")
     checkEqual(list.review.filter { $0.agentMayReview(anyAuthor: false) }.map(\.pr.number), [31, 32, 33, 34, 35],
                "an agent may read members' pull requests, not an outsider's")
 
@@ -1028,6 +1044,47 @@ func testPullRequestList() {
     checkEqual(list.sortedReview.map(\.pr.number), [4, 3, 2, 1], "repeated requests, requests by recency, the rest")
     checkEqual(list.needsYouCount, 3, "needs-you count")
     check(PullRequestList.load(from: "/nonexistent").isEmpty, "a missing file is an empty list")
+
+    // feedback on the user's own pull requests, and when it is news
+    func own(_ number: Int, thread: String = "", by: String = "", _ state: String = "",
+             at: String = "") -> ListedPullRequest {
+        ListedPullRequest(PullRequest(repo: "web", number: number, feedbackAt: thread), repository: "acme/web",
+                          lastReviewBy: by, lastReviewState: state, lastReviewAt: at)
+    }
+    let t1 = "2026-01-01T00:00:00Z", t2 = "2026-01-02T00:00:00Z", t3 = "2026-01-03T00:00:00Z"
+    checkEqual(own(1).feedbackTime, "", "no feedback, no time")
+    checkEqual(own(1, thread: t1, by: "alice", "approved", at: t2).feedbackTime, t2, "the later of review and thread")
+    checkEqual([own(1, by: "alice", "approved", at: t1).feedbackHeadline,
+                own(1, by: "alice", "changes_requested", at: t1).feedbackHeadline,
+                own(1, by: "alice", "commented", at: t1).feedbackHeadline,
+                own(1, by: "", "commented", at: t1).feedbackHeadline,
+                own(1, thread: t2, by: "alice", "approved", at: t1).feedbackHeadline],
+               ["alice approved", "alice requested changes", "alice reviewed", "A reviewer reviewed",
+                "New review comment"], "what the newest feedback was")
+    func approved(checks: PullRequest.Checks, review: PullRequest.Review, thread: String = "") -> ListedPullRequest {
+        ListedPullRequest(PullRequest(repo: "web", number: 1, checks: checks, review: review, feedbackAt: thread),
+                          repository: "acme/web", lastReviewBy: "alice", lastReviewState: "approved", lastReviewAt: t2)
+    }
+    check(approved(checks: .pass, review: .approved).approvalMadeItReady, "the approval that makes it ready to merge")
+    check(!approved(checks: .pass, review: .reviewRequired).approvalMadeItReady, "one approval of several is not that")
+    check(!approved(checks: .fail, review: .approved).approvalMadeItReady, "nor an approval while checks fail")
+    let quiet = own(1), reviewed = own(2, by: "alice", "approved", at: t2), replied = own(3, thread: t3)
+    let first = FeedbackNews.take(stored: nil, mine: [quiet, reviewed, replied])
+    check(first.news.isEmpty, "the first look only takes stock")
+    checkEqual(first.marks, ["acme/web#1": "", "acme/web#2": t2, "acme/web#3": t3], "one mark per pull request")
+    check(FeedbackNews.take(stored: first.marks, mine: [quiet, reviewed, replied]).news.isEmpty,
+          "nothing new, nothing announced")
+    let later = FeedbackNews.take(stored: first.marks, mine: [
+        own(1, by: "bob", "changes_requested", at: t1),   // its first review
+        own(2, thread: t3, by: "alice", "approved", at: t2),   // a new comment after the approval
+        own(3, thread: t1),   // its newest thread was resolved: older feedback is not news
+        own(4, by: "bob", "commented", at: t1),   // new to the list, reviewed already
+        own(5),   // new to the list, untouched
+    ])
+    checkEqual(later.news.map(\.pr.number), [1, 2, 4], "first feedback, newer feedback, feedback on a new arrival")
+    checkEqual(later.marks["acme/web#3"], t1, "a mark follows the feedback down as well")
+    check(later.marks["acme/web#5"] == "" && FeedbackNews.take(stored: later.marks, mine: []).marks.isEmpty,
+          "an untouched pull request is marked too; one that left the list is forgotten")
 
     let sized = ListedPullRequest(PullRequest(repo: "web", number: 12, title: "Fix login", branch: "fix/abc-1"),
                                   repository: "acme/web", author: "alice", additions: 10, deletions: 2,

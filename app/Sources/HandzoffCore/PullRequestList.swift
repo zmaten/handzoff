@@ -1,5 +1,32 @@
 import Foundation
 
+/// A label of the forge on a pull request: its name and its colour, six hex
+/// digits without a "#".
+public struct PullRequestLabel: Decodable, Equatable, Sendable {
+    public let name: String
+    public let color: String
+
+    public init(_ name: String, color: String = "") {
+        self.name = name; self.color = color
+    }
+
+    enum CodingKeys: String, CodingKey { case name, color }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = (try? c.decode(String.self, forKey: .name)) ?? ""
+        color = (try? c.decode(String.self, forKey: .color)) ?? ""
+    }
+
+    /// The colour as red, green and blue between 0 and 1; nil when the forge
+    /// gave none that can be read.
+    public var rgb: (red: Double, green: Double, blue: Double)? {
+        let hex = color.hasPrefix("#") ? String(color.dropFirst()) : color
+        guard hex.count == 6, let value = UInt32(hex, radix: 16) else { return nil }
+        return (Double((value >> 16) & 0xFF) / 255, Double((value >> 8) & 0xFF) / 255, Double(value & 0xFF) / 255)
+    }
+}
+
 /// One pull request of the user's list, as the engine records it in
 /// `state/pr-list.json` (`forge_list_parse` in engine/bin/handzoff; fixture in
 /// tests/contract): the record `prs.json` keeps, plus what a list of pull
@@ -36,15 +63,26 @@ public struct ListedPullRequest: Decodable, Equatable, Identifiable, Sendable {
     /// The user's review saw the commit now at the head: nothing was pushed
     /// since.
     public let reviewedHead: Bool
+    /// The newest review someone else submitted: who, what it said
+    /// ("approved", "changes_requested", "commented", …) and when. Empty when
+    /// nobody has reviewed.
+    public let lastReviewBy: String
+    public let lastReviewState: String
+    public let lastReviewAt: String
+    /// The labels the forge shows on it, in the forge's order.
+    public let labels: [PullRequestLabel]
 
     public var id: String { "\(repository)#\(pr.number)" }
 
     public init(_ pr: PullRequest, repository: String, author: String = "", association: String = "member",
                 fork: Bool = false, updatedAt: String = "", additions: Int = 0, deletions: Int = 0,
                 files: Int = 0, ticket: String = "", requested: Bool = false, reviewed: Reviewed = .none,
-                reviewedHead: Bool = false, isPrivate: Bool = false) {
+                reviewedHead: Bool = false, isPrivate: Bool = false, lastReviewBy: String = "",
+                lastReviewState: String = "", lastReviewAt: String = "", labels: [PullRequestLabel] = []) {
+        self.labels = labels
         self.pr = pr; self.repository = repository; self.author = author; self.association = association
         self.isPrivate = isPrivate
+        self.lastReviewBy = lastReviewBy; self.lastReviewState = lastReviewState; self.lastReviewAt = lastReviewAt
         self.fork = fork; self.updatedAt = updatedAt; self.additions = additions; self.deletions = deletions
         self.files = files; self.ticket = ticket; self.requested = requested; self.reviewed = reviewed
         self.reviewedHead = reviewedHead
@@ -54,6 +92,7 @@ public struct ListedPullRequest: Decodable, Equatable, Identifiable, Sendable {
         case repository, author, association, fork, updatedAt, additions, deletions, files, ticket
         case requested, reviewed, reviewedHead
         case isPrivate = "private"
+        case lastReviewBy, lastReviewState, lastReviewAt, labels
     }
 
     /// As with `PullRequest`, a field a newer engine adds or changes reads as
@@ -77,6 +116,10 @@ public struct ListedPullRequest: Decodable, Equatable, Identifiable, Sendable {
         requested = flag(.requested)
         reviewed = Reviewed(rawValue: text(.reviewed)) ?? .none
         reviewedHead = flag(.reviewedHead)
+        lastReviewBy = text(.lastReviewBy)
+        lastReviewState = text(.lastReviewState)
+        lastReviewAt = text(.lastReviewAt)
+        labels = ((try? c.decode([PullRequestLabel].self, forKey: .labels)) ?? []).filter { !$0.name.isEmpty }
     }
 }
 
@@ -188,6 +231,11 @@ public extension ListedPullRequest {
     /// "acme/web #12".
     var reference: String { "\(repository) #\(pr.number)" }
 
+    /// "Labels: bug, frontend"; empty without labels.
+    var labelList: String {
+        labels.isEmpty ? "" : "Label\(labels.count == 1 ? "" : "s"): " + labels.map(\.name).joined(separator: ", ")
+    }
+
     /// "3 files, +10 −2"; empty when the forge reported no size.
     var size: String {
         guard files > 0 else { return "" }
@@ -196,8 +244,57 @@ public extension ListedPullRequest {
 
     /// Whether the pull request matches a search typed into the panel.
     func matches(_ query: String) -> Bool {
-        [pr.title, repository, "#\(pr.number)", author, ticket, pr.branch]
+        ([pr.title, repository, "#\(pr.number)", author, ticket, pr.branch] + labels.map(\.name))
             .contains { $0.localizedCaseInsensitiveContains(query) }
+    }
+}
+
+public extension ListedPullRequest {
+    /// When a reviewer last spoke on this pull request: a review of any
+    /// kind, or a comment on a thread that is still open. Empty when nobody
+    /// has. Times are the forge's, in one format, so they compare as text.
+    var feedbackTime: String { max(pr.feedbackAt, lastReviewAt) }
+
+    /// What that was, for a notification: "alice requested changes".
+    var feedbackHeadline: String {
+        guard !lastReviewAt.isEmpty, lastReviewAt >= pr.feedbackAt else { return "New review comment" }
+        let who = lastReviewBy.isEmpty ? "A reviewer" : lastReviewBy
+        switch lastReviewState {
+        case "approved": return "\(who) approved"
+        case "changes_requested": return "\(who) requested changes"
+        default: return "\(who) reviewed"
+        }
+    }
+}
+
+public extension ListedPullRequest {
+    /// The newest feedback is an approval that made the pull request ready
+    /// to merge. A ticket's pull request says that under the ticket's key
+    /// (`PullRequestStatus.need`), so it is not announced a second time.
+    var approvalMadeItReady: Bool {
+        lastReviewState == "approved" && lastReviewAt >= pr.feedbackAt && ownState == .readyToMerge
+    }
+}
+
+/// Which of the user's own pull requests have feedback the app has not
+/// announced yet. The app keeps one mark per pull request: the time of the
+/// newest feedback it has seen.
+public enum FeedbackNews {
+    /// - Parameter stored: the marks of the last look; nil before the first,
+    ///   which only takes stock.
+    /// - Returns: the marks to keep, and the pull requests whose feedback is
+    ///   newer than their mark. A pull request new to the list counts when it
+    ///   already has feedback: nothing of it was announced before.
+    public static func take(stored: [String: String]?,
+                            mine: [ListedPullRequest]) -> (marks: [String: String], news: [ListedPullRequest]) {
+        var marks: [String: String] = [:]
+        var news: [ListedPullRequest] = []
+        for listed in mine {
+            let time = listed.feedbackTime
+            marks[listed.id] = time
+            if let stored, !time.isEmpty, time > (stored[listed.id] ?? "") { news.append(listed) }
+        }
+        return (marks, news)
     }
 }
 

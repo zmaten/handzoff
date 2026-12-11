@@ -90,7 +90,11 @@ extension Store {
             ListedPullRequest(pr, repository: "acme/\(pr.repo)", author: "author\(number % 3)",
                               updatedAt: "2026-01-0\(1 + number % 9)T00:00:00Z", additions: number * 7,
                               deletions: number, files: 1 + number % 5, ticket: ticket,
-                              requested: requested, reviewed: reviewed, reviewedHead: reviewedHead)
+                              requested: requested, reviewed: reviewed, reviewedHead: reviewedHead,
+                              labels: Array([PullRequestLabel("work-in-progress", color: "0052cc"),
+                                             PullRequestLabel("waiting-for-E2E", color: "be3dc3"),
+                                             PullRequestLabel("ready", color: "0e8a16")]
+                                  .prefix((number + round) % 4)))
         }
         func pr(_ number: Int, draft: Bool = false, checks: PullRequest.Checks = .pass,
                 review: PullRequest.Review = .reviewRequired, mergeable: PullRequest.Mergeable = .mergeable,

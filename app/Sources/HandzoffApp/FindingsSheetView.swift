@@ -225,10 +225,10 @@ struct FindingsSheetView: View {
         HStack(spacing: 8) {
             Text(findings.verdict.label)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(findings.color)
+                .foregroundStyle(findings.verdict.color)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
-                .background(Capsule().fill(findings.color.opacity(0.16)))
+                .background(Capsule().fill(findings.verdict.color.opacity(0.16)))
             Text(findings.countLabel)
                 .font(.caption)
             Spacer()

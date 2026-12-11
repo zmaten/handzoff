@@ -61,14 +61,27 @@ extension AgentReview {
 }
 
 extension ReviewFindings {
-    /// Red for findings that block, orange for ones to weigh, green for none
-    /// worth a comment.
+    /// The colour of the worst finding, as the sheet draws that severity,
+    /// and green when the agent found nothing. A verdict of "request
+    /// changes" is never drawn calmer than orange: the agent would send the
+    /// pull request back, even if no single finding is worse than minor.
     var color: Color {
         switch worst {
         case .blocker: return .red
         case .major: return .orange
-        case .minor, .nit: return verdict == .requestChanges ? .orange : .teal
-        case nil: return verdict == .requestChanges ? .orange : .green
+        case .minor, .nit, nil: return verdict == .requestChanges ? .orange : worst?.color ?? .green
+        }
+    }
+}
+
+extension ReviewFindings.Verdict {
+    /// What the agent would do with the pull request, apart from how bad its
+    /// worst finding is.
+    var color: Color {
+        switch self {
+        case .approve: return .green
+        case .comment: return .secondary
+        case .requestChanges: return .red
         }
     }
 }
@@ -117,6 +130,27 @@ struct PullRequestRow: View {
             parts.append(listed.size)
         }
         return parts.joined(separator: " · ")
+    }
+
+    /// The labels as one text: a dot in each label's colour, then its name.
+    /// One view however many labels there are, so the row's tree never
+    /// changes; what does not fit is cut with an ellipsis, and the tooltip
+    /// has them all.
+    private var labelsText: AttributedString {
+        var text = AttributedString()
+        for label in listed.labels {
+            var dot = AttributedString(text.characters.isEmpty ? "● " : "   ● ")
+            dot.foregroundColor = label.rgb.map { Color(red: $0.red, green: $0.green, blue: $0.blue) } ?? .secondary
+            var name = AttributedString(label.name)
+            name.foregroundColor = .secondary
+            text += dot + name
+        }
+        return text
+    }
+
+    /// Under the pointer: the whole title, and the labels in full.
+    private var titleHelp: String {
+        listed.labels.isEmpty ? listed.pr.title : listed.pr.title + "\n" + listed.labelList
     }
 
     private var findings: ReviewFindings? {
@@ -174,6 +208,7 @@ struct PullRequestRow: View {
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
+                        .layoutPriority(1)
                     Button(action: onTicket) {
                         Text(ticket ?? "")
                             .font(.caption2.weight(.semibold))
@@ -181,7 +216,7 @@ struct PullRequestRow: View {
                             .foregroundStyle(.primary)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
-                            .background(Capsule().fill(Color.secondary.opacity(0.18)))
+                            .chipHover(tint: .secondary, rest: 0.18)
                             .background(CursorHighlight(shown: focus == .ticket, cornerRadius: 8))
                     }
                     .buttonStyle(.plain)
@@ -202,6 +237,13 @@ struct PullRequestRow: View {
                         .frame(width: showsDraft ? nil : 0, alignment: .leading)
                         .clipped()
                         .opacity(showsDraft ? 1 : 0)
+                    // labels take what the line has left, and give way first
+                    Text(labelsText)
+                        .font(.caption2)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .padding(.leading, listed.labels.isEmpty ? 0 : 8)
+                        .help(listed.labelList)
                     Spacer(minLength: 8)
                     Text(age)
                         .font(.caption2)
@@ -213,7 +255,7 @@ struct PullRequestRow: View {
                 Text(listed.pr.title)
                     .font(.body)
                     .lineLimit(1)
-                    .help(listed.pr.title)
+                    .help(titleHelp)
                 Text(detail)
                     .font(.caption)
                     .lineLimit(1)
@@ -237,7 +279,7 @@ struct PullRequestRow: View {
                 .foregroundStyle(findings?.color ?? .secondary)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 3)
-                .background(Capsule().fill((findings?.color ?? .secondary).opacity(0.16)))
+                .chipHover(tint: findings?.color ?? .secondary)
                 .background(CursorHighlight(shown: focus == .findings, cornerRadius: 10))
                 .opacity(outdated ? 0.6 : 1)
             }
