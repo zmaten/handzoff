@@ -35,13 +35,18 @@ public struct PullRequest: Decodable, Equatable, Identifiable, Sendable {
     /// The feedback is older than the author's last push or reply: the next
     /// move is the reviewer's, although GitHub still shows the request.
     public let answered: Bool
+    /// When the latest request for changes or reviewer reply arrived: new
+    /// feedback moves it even when the kind of feedback stays the same.
+    public let feedbackAt: String
 
     public init(repo: String, number: Int, url: String = "", title: String = "", state: State = .open,
                 draft: Bool = false, branch: String = "", base: String = "", head: String = "", checks: Checks = .none, review: Review = .none,
-                mergeable: Mergeable = .unknown, threads: Int = 0, answered: Bool = false) {
+                mergeable: Mergeable = .unknown, threads: Int = 0, answered: Bool = false,
+                feedbackAt: String = "") {
         self.repo = repo; self.number = number; self.url = url; self.title = title; self.state = state
         self.draft = draft; self.branch = branch; self.base = base; self.head = head; self.checks = checks; self.review = review
         self.mergeable = mergeable; self.threads = threads; self.answered = answered
+        self.feedbackAt = feedbackAt
     }
 
     /// A reviewer asked for changes or left a thread open, and nothing has
@@ -51,7 +56,7 @@ public struct PullRequest: Decodable, Equatable, Identifiable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case repo, number, url, title, state, draft, branch, base, head, checks, review, mergeable, threads, answered
+        case repo, number, url, title, state, draft, branch, base, head, checks, review, mergeable, threads, answered, feedbackAt
     }
 
     /// A value the app does not know yet (a newer engine) reads as the
@@ -73,6 +78,7 @@ public struct PullRequest: Decodable, Equatable, Identifiable, Sendable {
         mergeable = Mergeable(rawValue: text(.mergeable)) ?? .unknown
         threads = (try? c.decode(Int.self, forKey: .threads)) ?? 0
         answered = (try? c.decode(Bool.self, forKey: .answered)) ?? false
+        feedbackAt = text(.feedbackAt)
     }
 }
 
@@ -138,6 +144,16 @@ public struct PullRequestStatus: Equatable, Sendable {
     /// A reviewer asked for changes or left a thread open, and it is still
     /// unanswered on at least one pull request.
     public var hasFeedback: Bool { open.contains(where: \.hasNewFeedback) }
+
+    /// What the app remembers having told the user about: the outcome, or
+    /// what is asked of them and when the latest unanswered feedback came.
+    /// Checks or titles changing leave it alone; a second reviewer does not.
+    public var mark: String {
+        if allMerged { return "merged" }
+        guard let need else { return "" }
+        let latest = open.filter(\.hasNewFeedback).map(\.feedbackAt).max() ?? ""
+        return latest.isEmpty ? "\(need)" : "\(need)@\(latest)"
+    }
 
     public var need: PullRequestNeed? {
         guard isOpen else { return nil }

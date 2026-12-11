@@ -145,8 +145,8 @@ extension Store {
     ///
     /// What was last seen is persisted per ticket, so a review that arrived
     /// while the app was not running is still news. The first sighting of a
-    /// ticket's pull requests only takes stock: what was already true then is
-    /// not announced.
+    /// ticket's pull requests is not announced, but a settled ticket whose
+    /// pull request already needs the user comes back to the board.
     func reviewPullRequests(checked: Set<String>) {
         let stored = defaults.dictionary(forKey: Self.pullRequestMarksKey) as? [String: String] ?? [:]
         var marks = stored
@@ -155,16 +155,19 @@ extension Store {
         for ticket in visibleTickets + snoozedTickets + archive where seen.insert(ticket.key).inserted {
             let key = ticket.key
             guard let status = pullRequestStatus(key) else { continue }
-            let mark = status.allMerged ? "merged" : status.need.map { "\($0)" } ?? ""
+            let mark = status.mark
             let known = marks[key]
             if mark != known {
                 marks[key] = mark
-                if known == nil {
-                    // first sighting
-                } else if status.allMerged {
+                // the first sighting only takes stock, and so does the switch
+                // from marks that did not record when the feedback came
+                let news = known != nil && known != mark.split(separator: "@").first.map(String.init)
+                if news, status.allMerged {
                     notifier.postPullRequest(key: key, title: "\(key) merged", body: ticket.summary)
                 } else if status.need != nil {
-                    notifier.postPullRequest(key: key, title: "\(key): \(status.summary)", body: ticket.summary)
+                    if news {
+                        notifier.postPullRequest(key: key, title: "\(key): \(status.summary)", body: ticket.summary)
+                    }
                     // settled meant "handed off"; the pull request just handed it back
                     if settledKeys.contains(key) {
                         toggleSettled(ticket)

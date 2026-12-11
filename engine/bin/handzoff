@@ -1267,7 +1267,13 @@ forge_prs_parse() { # $1=repo name $2=pairs (forge_pairs)
     | [($r[$p.alias].nodes // [])[] | select(.isCrossRepository | not)] as $found
     | (($found | map(select(.state == "OPEN")) | .[0]) // $found[0]) as $pr
     | {key: $p.key, repo: $repo,
-       pr: (if $pr == null then null else ($pr | {
+       pr: (if $pr == null then null else ($pr
+         # the latest request for changes or reviewer reply on an open thread
+         | ([(.latestReviews.nodes // [])[] | select(.state == "CHANGES_REQUESTED") | .submittedAt]
+            + [(.reviewThreads.nodes // [])[] | select(.isResolved | not)
+               | (.comments.nodes // [])[-1] | select(. != null and (.author.login // "") != $me) | .createdAt]
+            | max // "") as $feedback
+         | {
          repo: $repo, number, url, title,
          state: (.state | ascii_downcase),
          draft: .isDraft,
@@ -1280,13 +1286,10 @@ forge_prs_parse() { # $1=repo name $2=pairs (forge_pairs)
          mergeable: ((.mergeable // "unknown") | ascii_downcase),
          threads: ([(.reviewThreads.nodes // [])[] | select(.isResolved | not)] | length),
          answered: (
-           ([(.latestReviews.nodes // [])[] | select(.state == "CHANGES_REQUESTED") | .submittedAt]
-            + [(.reviewThreads.nodes // [])[] | select(.isResolved | not)
-               | (.comments.nodes // [])[-1] | select(. != null and (.author.login // "") != $me) | .createdAt]
-            | max // "") as $feedback
-           | (.commits.nodes[0].commit.committedDate // "") as $pushed
+           (.commits.nodes[0].commit.committedDate // "") as $pushed
            | (.reviewDecision == "CHANGES_REQUESTED" or any((.reviewThreads.nodes // [])[]; .isResolved | not))
              and ($feedback == "" or $pushed > $feedback)),
+         feedbackAt: $feedback,
          updatedAt }) end)}'
 }
 # Pull requests for several branches of one repository, in one request.

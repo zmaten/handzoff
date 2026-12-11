@@ -604,6 +604,7 @@ func testContractFixtures() {
     checkEqual(ready?.merged.map(\.number), [4], "a fork's pull request is ignored; the merged one is kept")
     checkEqual(ready?.open.first?.title, #"fix: ABC-1 "quoted" title"#, "title survives escaping")
     checkEqual(ready?.open.first.map { [$0.base, $0.head] }, ["main", "0123abc"], "base branch and head commit")
+    check(prs.entries.values.joined().contains { !$0.feedbackAt.isEmpty }, "feedback time decodes")
     checkEqual(ready?.need, .readyToMerge, "approved with passing checks is ready to merge")
     checkEqual(ready?.ticketState, .prFeedback, "ready to merge is your move")
     let blocked = prs.status(for: "ABC-RUN")
@@ -868,6 +869,17 @@ func testPullRequests() {
     check(!partly.allMerged, "merged next to closed: one repository was not delivered, no settling")
     check(partly.hasLink && !abandoned.hasLink, "a merged pull request can still be opened")
     check(PullRequestsFile().status(for: "ABC-1") == nil, "no record, no status")
+
+    // what the app remembers announcing: a second reviewer is news, a check run is not
+    let asked = PullRequest(repo: "web", number: 1, review: .changesRequested, feedbackAt: "2026-01-01T00:00:00Z")
+    let askedAgain = PullRequest(repo: "web", number: 1, review: .changesRequested, feedbackAt: "2026-01-02T00:00:00Z")
+    let askedGreen = PullRequest(repo: "web", number: 1, checks: .pass, review: .changesRequested,
+                                 feedbackAt: "2026-01-01T00:00:00Z")
+    checkEqual(status(asked).mark, "changesRequested@2026-01-01T00:00:00Z", "mark names the feedback")
+    check(status(asked).mark != status(askedAgain).mark, "newer feedback of the same kind changes the mark")
+    checkEqual(status(asked).mark, status(askedGreen).mark, "checks finishing leave the mark alone")
+    checkEqual(status(pr(state: .merged)).mark, "merged", "merged mark")
+    checkEqual(status(pr(review: .reviewRequired)).mark, "", "nothing asked, empty mark")
 
     // what a worktree's commits are compared with to find unpublished work
     let openPR = PullRequest(repo: "web", number: 1, branch: "feat/x", head: "abc123")
