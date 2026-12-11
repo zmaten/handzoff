@@ -94,16 +94,57 @@ public struct ReviewFindings: Decodable, Equatable, Sendable {
     /// The worst severity among the findings; nil when there are none.
     public var worst: Severity? { comments.map(\.severity).min() }
 
+    /// A finding with its place in `comments`, which is how the engine is
+    /// told which findings to post.
+    public struct Indexed: Equatable, Sendable, Identifiable {
+        public let index: Int
+        public let comment: Comment
+        public var id: Int { index }
+    }
+
     /// The findings by file, files in the order the agent first named them
     /// and each file's findings by line.
-    public var byFile: [(path: String, comments: [Comment])] {
+    public var byFile: [(path: String, comments: [Indexed])] {
         var order: [String] = []
-        var groups: [String: [Comment]] = [:]
-        for comment in comments {
+        var groups: [String: [Indexed]] = [:]
+        for (index, comment) in comments.enumerated() {
             if groups[comment.path] == nil { order.append(comment.path) }
-            groups[comment.path, default: []].append(comment)
+            groups[comment.path, default: []].append(Indexed(index: index, comment: comment))
         }
-        return order.map { path in (path, (groups[path] ?? []).sorted { $0.line < $1.line }) }
+        return order.map { path in (path, (groups[path] ?? []).sorted { $0.comment.line < $1.comment.line }) }
+    }
+}
+
+/// The findings went to the forge as a pending review (`review_posted` in the
+/// engine): a draft only the user sees until they submit it there.
+public struct ReviewPosted: Decodable, Equatable, Sendable {
+    public let at: String
+    /// Findings that became comments on a line.
+    public let comments: Int
+    /// Findings without a line in the diff, which went into the review's text.
+    public let inBody: Int
+    public let url: String
+
+    public init(at: String = "", comments: Int = 0, inBody: Int = 0, url: String = "") {
+        self.at = at; self.comments = comments; self.inBody = inBody; self.url = url
+    }
+
+    enum CodingKeys: String, CodingKey { case at, comments, inBody, url }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        at = (try? c.decode(String.self, forKey: .at)) ?? ""
+        comments = (try? c.decode(Int.self, forKey: .comments)) ?? 0
+        inBody = (try? c.decode(Int.self, forKey: .inBody)) ?? 0
+        url = (try? c.decode(String.self, forKey: .url)) ?? ""
+    }
+
+    /// "2 comments on lines, 1 note in the text".
+    public var summary: String {
+        var parts: [String] = []
+        if comments > 0 { parts.append("\(comments) comment\(comments == 1 ? "" : "s") on lines") }
+        if inBody > 0 { parts.append("\(inBody) note\(inBody == 1 ? "" : "s") in the text") }
+        return parts.isEmpty ? "the summary" : parts.joined(separator: ", ")
     }
 }
 
@@ -125,17 +166,19 @@ public struct ReviewRecord: Decodable, Equatable, Sendable {
     public let startedAt: String
     /// Nil until the agent has finished.
     public let findings: ReviewFindings?
+    /// Nil until the findings were posted as a draft review.
+    public let posted: ReviewPosted?
 
     public init(repository: String, number: Int, url: String = "", title: String = "", author: String = "",
                 ticket: String = "", worktree: String = "", cached: Bool = false, head: String = "",
-                startedAt: String = "", findings: ReviewFindings? = nil) {
+                startedAt: String = "", findings: ReviewFindings? = nil, posted: ReviewPosted? = nil) {
         self.repository = repository; self.number = number; self.url = url; self.title = title
         self.author = author; self.ticket = ticket; self.worktree = worktree; self.cached = cached
-        self.head = head; self.startedAt = startedAt; self.findings = findings
+        self.head = head; self.startedAt = startedAt; self.findings = findings; self.posted = posted
     }
 
     enum CodingKeys: String, CodingKey {
-        case repository, number, url, title, author, ticket, worktree, cached, head, startedAt, findings
+        case repository, number, url, title, author, ticket, worktree, cached, head, startedAt, findings, posted
     }
 
     public init(from decoder: Decoder) throws {
@@ -152,7 +195,12 @@ public struct ReviewRecord: Decodable, Equatable, Sendable {
         head = text(.head)
         startedAt = text(.startedAt)
         findings = try? c.decode(ReviewFindings.self, forKey: .findings)
+        posted = try? c.decode(ReviewPosted.self, forKey: .posted)
     }
+
+    /// Where the user finishes a draft review: the pull request's diff, which
+    /// has the button that submits it.
+    public var finishAddress: String { url.isEmpty ? "" : url + "/files" }
 
     /// "acme/web #12", as a listed pull request names itself.
     public var reference: String { "\(repository) #\(number)" }
@@ -171,12 +219,15 @@ public struct ReviewRecord: Decodable, Equatable, Sendable {
         return url[..<range.lowerBound] + "/blob/\(commit)/\(path)" + (comment.line > 0 ? "#L\(comment.line)" : "")
     }
 
-    /// The findings as text to paste into a review on the forge.
-    public var markdown: String {
+    /// The findings as text to paste into a review on the forge: all of
+    /// them, or the ones whose indexes `only` names.
+    public func markdown(only: Set<Int>? = nil, summary: Bool = true) -> String {
         guard let findings else { return "" }
         var lines = ["**\(findings.verdict.label)**", ""]
-        if !findings.summary.isEmpty { lines += [findings.summary, ""] }
-        for (path, comments) in findings.byFile {
+        if summary, !findings.summary.isEmpty { lines += [findings.summary, ""] }
+        for (path, all) in findings.byFile {
+            let comments = all.filter { only?.contains($0.index) ?? true }.map(\.comment)
+            guard !comments.isEmpty else { continue }
             lines.append("### \(path.isEmpty ? "General" : path)")
             lines.append("")
             for comment in comments {

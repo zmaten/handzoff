@@ -102,6 +102,8 @@ final class Store: ObservableObject {
     /// request ("owner/name#12"): the engine is still fetching. The value
     /// says the engine has returned, so the next poll settles it.
     @Published var pendingReviews: [String: Bool] = [:]
+    /// Reviews whose findings are being posted to the forge right now.
+    @Published var postingReviews: Set<String> = []
     /// Settled tickets the app pulled back onto the board because their pull
     /// request needs the user. They return to the archive once it no longer does.
     var reactivatedKeys: Set<String> = []

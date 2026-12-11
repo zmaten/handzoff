@@ -43,6 +43,13 @@
     },
     "head": "0000old",
     "number": 32,
+    "posted": {
+      "at": "",
+      "comments": 1,
+      "head": "0000old",
+      "inBody": 1,
+      "url": "https://github.com/acme/web/pull/32#pullrequestreview-7"
+    },
     "repo": "web",
     "repository": "acme/web",
     "startedAt": "",

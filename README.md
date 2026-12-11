@@ -298,8 +298,15 @@ and click the sparkles button, or run `handzoff review OWNER/REPO#NUMBER`. The
 agent reads the pull request at its head commit, with the Jira ticket it names
 when there is one, and writes down what it finds. The row then shows a chip
 with the number of findings; click it for the verdict, the summary and each
-finding with its file and line. **Copy as Markdown** takes them to your own
-review. Nothing is posted to GitHub.
+finding with its file and line.
+
+Untick what you do not agree with, then **Post as draft review**. The ticked
+findings become a pending review on GitHub: comments on their lines, and
+findings without a line in the diff as notes in the review's text. Only you
+see a pending review. **Finish on GitHub** opens the pull request, where you
+edit it, choose approve or request changes, and submit. Nothing reaches the
+author before that. **Copy as Markdown** gives you the same findings as text
+instead. `DRY_RUN=1 handzoff review-post KEY` prints the review it would post.
 
 | Row shows | Meaning |
 |---|---|
@@ -307,6 +314,7 @@ review. Nothing is posted to GitHub.
 | A chip, "3 findings" | The review is done; red for a blocker, orange for a major finding |
 | A dimmed chip with a clock | The author pushed since; hover the row to review again |
 | "Agent review failed" | Hover the row for the reason, click the button to try again |
+| "Your review is not submitted" | The draft is on GitHub and waits for you to submit it |
 
 The agent works in a checkout of its own, next to the ticket worktrees of your
 clone of the repository. For a repository you have not cloned, Handzoff keeps

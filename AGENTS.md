@@ -101,10 +101,21 @@ Architecture rules worth keeping:
   is a ticket `handzoff run` starts work on. Refused unless the repository is
   private or the author belongs to it (`REVIEW_ANY_AUTHOR=1` lifts that): the
   worktree is the author's, including its `AGENTS.md` and `opencode.json`.
-  Nothing is posted to the forge. In the app a review key must stay out of
+  In the app a review key must stay out of
   everything that asks Jira (`ReviewKey.isReview`); `AgentReview.state`
   (`HandzoffCore/Reviews.swift`) turns record, agent entry and the pull
   request's head into what the row shows.
+- **Findings reach the forge only on a click, and only as a draft.**
+  `handzoff review-post KEY [indexes] [no-summary]` (`cmd_review_post`, the
+  sheet's "Post as draft review") creates a pending review: no `event`, so
+  nothing is submitted and only the user sees it. The forge rejects a whole
+  review for one comment on a line outside the diff, so `REVIEW_POST_JQ`
+  checks every finding against the forge's own patches (`forge_pr_patches`;
+  added and context lines of the new file) and moves the rest into the
+  review's text. It refuses when the head moved since the review and when the
+  user already has a pending review (the forge allows one). The app names
+  findings by their index in `findings.comments`. `DRY_RUN=1` reads the forge
+  and prints the request without sending it.
 - **The keyboard reads the list, it does not own one.** Keys in the panel come
   from a local event monitor (`PanelKeyboard`), not SwiftUI focus: rows are not
   focusable, and the search field keeps every key it needs for typing.
@@ -277,7 +288,12 @@ DONE:
   before the author's last push are marked and offer a new run. A review is
   discarded when its pull request closes (`reviews_cleanup`, after `pr-list`).
   `REVIEW_PROMPT`, `REVIEW_ANY_AUTHOR` (config.env only).
-  `HANDZOFF_SNAPSHOT_SHEET_KEY=rv_acme_api-13` renders the findings sheet.
+  `HANDZOFF_SNAPSHOT_SHEET_KEY=rv_acme_api-13` renders the findings sheet
+  (`rv_acme_web-16`: its posted state).
+- ✅ PRs tab, posting a review: the sheet has a checkbox per finding and for
+  the summary; "Post as draft review" runs `handzoff review-post` and records
+  `posted` in `reviews.json`; "Finish on GitHub" opens the pull request's diff,
+  where the draft is submitted.
 
 - ✅ Keyboard: `⌃⌥H` (Settings → Keyboard) shows and hides the panel; arrows
   walk search → tabs → rows → a row's actions, Return runs the selection,
@@ -286,14 +302,11 @@ DONE:
   puts it in the snapshot.
 
 BACKLOG:
-- PRs tab, agent review, next steps (decided 2026-12-11): post the findings on
-  a click as a pending review the user finishes on GitHub (comments on lines
-  outside the diff move to the review body, or the forge rejects the whole
-  review; one pending review per user and pull request); after a push, review
-  only the new range in the same session instead of starting over; let the
-  user drop single findings before posting. Then: adopting an own pull request
-  without a ticket, the filter and the review settings in the Settings sheet,
-  Raycast.
+- PRs tab, agent review, next steps: after a push, review only the new range
+  in the same session instead of starting over; add findings to a pending
+  review the user already has instead of refusing; edit a finding's text in
+  the sheet before posting. Then: adopting an own pull request without a
+  ticket, the filter and the review settings in the Settings sheet, Raycast.
 - Pull requests, next steps: post the agent's reply notes to the review
   threads; rebase on conflicts; opt-in automatic fix rounds with a cap; the PR
   settings in the Settings sheet

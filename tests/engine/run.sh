@@ -52,7 +52,7 @@ case $prompt in
   Checks*|Reviewers*) print -r -- "$prompt" >$HOME/followup-prompt.txt ;;
   "You are reviewing"*)
               print -r -- "$prompt" >$HOME/review-prompt.txt
-              print -r -- '{"verdict":"REQUEST_CHANGES","summary":"Breaks paging.","comments":[{"path":"theirs.txt","line":3,"severity":"Major","body":"Off by one."},{"body":""}]}' >$key-findings.json ;;
+              print -r -- '{"verdict":"REQUEST_CHANGES","summary":"Breaks paging.","comments":[{"path":"theirs.txt","line":3,"severity":"Major","body":"Off by one."},{"body":""},{"path":"./README.md","line":7,"severity":"nit","body":"Not in the diff."}]}' >$key-findings.json ;;
   TEST*)      print -r -- "$prompt" >$HOME/test-prompt.txt
               print -l "# report" "" "Verdict: PASS" >$key-test-report.md ;;
 esac
@@ -92,6 +92,10 @@ case "$1 $2" in
       jq -c --arg a $name --argjson n "$nodes" '.[$a] = {nodes: $n}' $out >$out.tmp && mv $out.tmp $out
     done
     jq -c '{data: {repository: .}}' $out ;;
+  "api repos/"*"/files"*) cat $G/files.json ;;   # the diff of a pull request, as pages of files
+  "api repos/"*"/reviews")
+    cp "$(flag --input)" $G/posted.json
+    print '{"id":99,"html_url":"https://github.com/acme/RepoA/pull/6#pullrequestreview-99"}' ;;
   "repo clone") git clone -q --no-checkout $HOME/remotes/${3#*/}.git $4 ;;
   "pr create")
     n=$(( $(cat $G/counter 2>/dev/null || print 0) + 1 )); print $n >$G/counter
@@ -382,13 +386,41 @@ check "the prompt asks for findings and offers no question" \
   '[[ "$(<$HOME/review-prompt.txt)" == "You are reviewing pull request acme/RepoA#6"*"$RV-findings.json"*"\"verdict\""* && "$(<$HOME/review-prompt.txt)" != *question.json* ]]'
 check "the findings are recorded in the engine's shape, for the commit they are about" \
   '[[ "$(jq -c ".[\"$RV\"] | [.repository, .number, .cached, .ticket, .findings.verdict, .findings.head, .findings.comments]" $STATE/reviews.json)" \
-      == "[\"acme/RepoA\",6,false,\"TST-9\",\"request_changes\",\"$head6\",[{\"path\":\"theirs.txt\",\"line\":3,\"severity\":\"major\",\"body\":\"Off by one.\"}]]" ]]'
+      == "[\"acme/RepoA\",6,false,\"TST-9\",\"request_changes\",\"$head6\",[{\"path\":\"theirs.txt\",\"line\":3,\"severity\":\"major\",\"body\":\"Off by one.\"},{\"path\":\"./README.md\",\"line\":7,\"severity\":\"nit\",\"body\":\"Not in the diff.\"}]]" ]]'
 check "the review leaves nothing for git to see in the checkout" \
   '[[ -z "$(git -C $RVW status --porcelain --untracked-files=all | grep -v "opencode.json")" ]]'
 head6=$(their_pull RepoA 6 theirs.txt); pull_json RepoA 6 $head6 MEMBER
 before=$(agent_pid $RV); $ENGINE review $RV >/dev/null 2>&1; code=$(wait_exit $RV $before)
 check "a second review moves to the new head" \
   '[[ $code == 0 && $(git -C $RVW rev-parse HEAD) == $head6 && $(jq -r ".[\"$RV\"].findings.head" $STATE/reviews.json) == $head6 ]]'
+# posting: the forge's diff shows lines 4 to 6 of theirs.txt as added, with line 3 as context
+print -r -- '[{"filename":"theirs.txt","patch":"@@ -1,3 +1,6 @@\n one\n two\n three\n+one\n+two\n+three"}][{"filename":"big.bin"}]' >$G/files.json
+check "a dry run of a post shows the request and sends nothing" \
+  '[[ "$(DRY_RUN=1 $ENGINE review-post $RV 2>&1)" == *"would post"*"\"commit_id\": \"$head6\""* && ! -f $G/posted.json ]]'
+$ENGINE review-post $RV >$HOME/post.out 2>&1; code=$?
+(( code )) && cat $HOME/post.out
+check "the findings go to the forge as a pending review of the reviewed commit" \
+  '[[ $code == 0 && "$(jq -c "[.commit_id, has(\"event\"), .comments]" $G/posted.json)" \
+      == "[\"$head6\",false,[{\"path\":\"theirs.txt\",\"line\":3,\"side\":\"RIGHT\",\"body\":\"**Major:** Off by one.\"}]]" ]]'
+check "a finding outside the diff moves into the text, under the summary" \
+  '[[ "$(jq -r .body $G/posted.json)" == "Breaks paging."*"- \`README.md:7\` **Nit:** Not in the diff." ]]'
+check "the post is recorded with what went where" \
+  '[[ "$(jq -c ".[\"$RV\"].posted | [.head, .comments, .inBody, .url]" $STATE/reviews.json)" \
+      == "[\"$head6\",1,1,\"https://github.com/acme/RepoA/pull/6#pullrequestreview-99\"]" ]]'
+$ENGINE review-post $RV 1 no-summary >/dev/null 2>&1
+check "only the chosen findings are posted, without the summary when it is left out" \
+  '[[ "$(jq -c "[.body, (.comments | length)]" $G/posted.json)" == "[\"- \`README.md:7\` **Nit:** Not in the diff.\",0]" ]]'
+rm -f $G/posted.json
+check "nothing chosen is nothing to post" \
+  '[[ "$($ENGINE review-post $RV none no-summary 2>&1)" == *"nothing to post"* && ! -f $G/posted.json ]]'
+check "a selection that is not a list of numbers is refused" '! $ENGINE review-post $RV "1;rm" >/dev/null 2>&1 && [[ ! -f $G/posted.json ]]'
+jq -c '.data.repository.pullRequest.reviews = {nodes: [{author: {login: "me"}}]}' $G/pull-6.json >$G/pull-6.tmp && mv $G/pull-6.tmp $G/pull-6.json
+check "a draft review the user already has is not doubled" \
+  '[[ "$($ENGINE review-post $RV 2>&1)" == *"already have a draft review"* && ! -f $G/posted.json ]]'
+pull_json RepoA 6 0000moved MEMBER
+check "findings about a commit the author has pushed over are not posted" \
+  '[[ "$($ENGINE review-post $RV 2>&1)" == *"pushed"*"review again"* && ! -f $G/posted.json ]]'
+pull_json RepoA 6 $head6 MEMBER
 pull_json RepoA 7 $head6 NONE
 check "a pull request from outside the repository's team is refused" \
   '[[ "$($ENGINE review acme/RepoA#7 2>&1)" == *"REVIEW_ANY_AUTHOR"* && $(jq -r "has(\"rv_acme_RepoA-7\")" $STATE/reviews.json) == false ]]'

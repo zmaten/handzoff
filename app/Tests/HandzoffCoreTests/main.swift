@@ -666,6 +666,9 @@ func testContractFixtures() {
     checkEqual(found?.findings?.comments.map { "\($0.location) \($0.severity.rawValue)" },
                ["src/page.ts:42 blocker", "README.md minor"],
                "comments: a severity the engine did not know reads as minor, a line that is no number as none")
+    checkEqual(found?.posted.map { "\($0.comments) \($0.inBody) \($0.url)" },
+               "1 1 https://github.com/acme/web/pull/32#pullrequestreview-7", "findings posted as a draft review")
+    check(started?.posted == nil, "nothing posted before the findings are there")
     checkEqual(found?.findings?.comments.first?.body, #"Off by one: `<` drops the "last" page."#, "comment text")
     checkEqual(reviews.entries["rv_acme_web-35"]?.findings.map { "\($0.verdict.rawValue) \($0.comments.count)" },
                "approve 0", "an approval without comments")
@@ -1134,7 +1137,8 @@ func testReviews() {
     checkEqual(findings.worst, .blocker, "the worst severity leads")
     checkEqual(ReviewFindings().worst, nil, "no findings, no severity")
     checkEqual(findings.byFile.map(\.path), ["b.ts", "a b/c.ts", ""], "files in the order the agent named them")
-    checkEqual(findings.byFile[1].comments.map(\.line), [4, 40], "a file's findings by line")
+    checkEqual(findings.byFile[1].comments.map(\.comment.line), [4, 40], "a file's findings by line")
+    checkEqual(findings.byFile[1].comments.map(\.index), [2, 1], "each finding keeps its place in the engine's list")
     checkEqual(findings.comments.map(\.location), ["b.ts:9", "a b/c.ts:40", "a b/c.ts:4", "General"], "locations")
 
     checkEqual(record.address(of: findings.comments[1]),
@@ -1142,7 +1146,7 @@ func testReviews() {
     checkEqual(record.address(of: findings.comments[3]), nil, "a general finding has no line to open")
     checkEqual(started.address(of: findings.comments[0]), nil, "no address without findings")
     checkEqual(record.target, "acme/web#12", "the engine's name for the pull request")
-    checkEqual(record.markdown, """
+    checkEqual(record.markdown(), """
     **Request changes**
 
     Breaks paging.
@@ -1161,7 +1165,23 @@ func testReviews() {
     - (nit) about the whole change
 
     """, "findings as text for the forge")
-    checkEqual(started.markdown, "", "nothing to copy before the agent is done")
+    checkEqual(started.markdown(), "", "nothing to copy before the agent is done")
+    checkEqual(record.markdown(only: [1, 3], summary: false), """
+    **Request changes**
+
+    ### a b/c.ts
+
+    - (line 40, major) later line
+
+    ### General
+
+    - (nit) about the whole change
+
+    """, "only the chosen findings, without the summary")
+    checkEqual(record.finishAddress, "https://github.com/acme/web/pull/12/files", "where a draft review is submitted")
+    checkEqual([ReviewPosted(comments: 2, inBody: 1).summary, ReviewPosted(comments: 1).summary,
+                ReviewPosted().summary],
+               ["2 comments on lines, 1 note in the text", "1 comment on lines", "the summary"], "what was posted")
 
     check(ReviewKey.isReview("rv_acme_web-12") && !ReviewKey.isReview("RV-12") && !ReviewKey.isReview("ABC-1"),
           "review keys are told from ticket keys")

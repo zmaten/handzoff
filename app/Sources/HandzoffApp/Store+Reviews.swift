@@ -85,8 +85,28 @@ extension Store {
         openPath(FileManager.default.fileExists(atPath: log) ? log : worktree)
     }
 
-    func copyReviewMarkdown(_ key: String) {
-        guard let text = reviews.entries[key]?.markdown, !text.isEmpty else { return }
+    /// Posts findings to the forge as a pending review: a draft only the
+    /// user sees, which they submit there. `only` holds the indexes of the
+    /// findings to post. The one thing here that writes to the forge, and it
+    /// only ever runs from the button in the findings sheet.
+    func postReview(_ key: String, only: Set<Int>, summary: Bool) {
+        guard !Self.liveDemo, ReviewKey.isReview(key), !postingReviews.contains(key),
+              let findings = reviews.entries[key]?.findings else { return }
+        let chosen = only.filter { findings.comments.indices.contains($0) }.sorted()
+        var arguments = ["review-post", key,
+                         chosen.isEmpty ? "none" : chosen.map(String.init).joined(separator: ",")]
+        if !summary { arguments.append("no-summary") }
+        postingReviews.insert(key)
+        runScript(arguments) { [weak self] _ in
+            self?.postingReviews.remove(key)
+            self?.refreshLocal()
+            // the row now says "your review is not submitted"
+            self?.syncPullRequestList()
+        }
+    }
+
+    func copyReviewMarkdown(_ key: String, only: Set<Int>? = nil, summary: Bool = true) {
+        guard let text = reviews.entries[key]?.markdown(only: only, summary: summary), !text.isEmpty else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }

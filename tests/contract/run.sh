@@ -37,7 +37,8 @@ jq -S . "$S/pr-list.json" >"$T/out/pr-list.json"
 jq -S --arg data "$T/data/" '
   def home: if startswith($data) then "$HANDZOFF_HOME/" + ltrimstr($data) else . end;
   map_values(.startedAt = "" | .checkout |= home | .worktree |= home
-             | if .findings then .findings.finishedAt = "" else . end)' \
+             | if .findings then .findings.finishedAt = "" else . end
+             | if .posted then .posted.at = "" else . end)' \
   "$S/reviews.json" >"$T/out/reviews.json"
 
 if [[ "${1:-}" == "--update" ]]; then

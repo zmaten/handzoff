@@ -63,6 +63,13 @@ extension Store {
             record(15),
             record(16, ReviewFindings(verdict: .approve, summary: "Small and correct.", head: "head")),
         ])
+        // the approval went to the forge as a draft: the sheet's posted state
+        if let approved = entries["rv_acme_web-16"] {
+            entries["rv_acme_web-16"] = ReviewRecord(
+                repository: approved.repository, number: approved.number, url: approved.url,
+                title: approved.title, head: approved.head, findings: approved.findings,
+                posted: ReviewPosted(at: "2026-01-01T00:00:00Z", comments: 0, inBody: 0, url: approved.url))
+        }
         if round % 3 == 1 { entries.removeValue(forKey: "rv_acme_api-13") }
         reviews = ReviewsFile(entries: entries)
         activeAgents.insert("rv_acme_web-12")

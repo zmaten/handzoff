@@ -69,6 +69,8 @@ Pull requests
   pr-review KEY         hand the unresolved review comments to the agent
   pr-list               refresh state/pr-list.json: your open pull requests and those awaiting your review
   review OWNER/REPO#N   let an agent review someone else's pull request; its findings go to state/reviews.json
+  review-post KEY [all|none|0,2,5] [no-summary]
+                        post a review's findings as a draft review only you see; you submit it on GitHub
 
 Worktrees
   rm-worktrees KEY      remove the ticket's worktrees (branches kept); for a review key, discard the review
@@ -1779,7 +1781,8 @@ cmd_pr_list() {
 #
 # reviews.json is {REVIEW-KEY: record}. Its shape is defined by review_register
 # and review_findings and decoded by ReviewRecord in
-# app/Sources/HandzoffCore/Reviews.swift; fixture in tests/contract.
+# app/Sources/HandzoffCore/Reviews.swift; fixture in tests/contract. `posted`
+# is added by review_posted once the findings went to the forge as a draft.
 REVIEW_REPOS="$DATA_DIR/repos"
 # Tickets downloaded for a review. Not CONTEXT_DIR: every folder there is a
 # ticket `handzoff run` starts work on.
@@ -1975,6 +1978,126 @@ reviews_cleanup() {
     if [[ "$state" == "CLOSED" || "$state" == "MERGED" ]]; then review_discard "$key"; fi
   done < <(jq -r 'to_entries[] | [.key, .value.url, .value.repository, (.value.number | tostring)] | @tsv' "$REVIEWS_FILE" 2>/dev/null)
   return 0
+}
+
+# --- posting a review's findings ---------------------------------------------------
+# `handzoff review-post KEY` puts the findings on the forge as a pending review:
+# a draft only the user sees, which they read through, edit and submit on the
+# forge. Like `pr`, it only ever runs on a click.
+#
+# The forge refuses a whole review when one comment names a line outside the
+# diff, so each finding is checked against the forge's own diff first. Findings
+# without a line there (a file as a whole, a line outside every hunk, a file
+# the diff does not touch) go into the text of the review instead.
+
+# The pull request as the forge has it now: its head, and whether the user
+# already has a pending review on it (the forge allows one).
+forge_review_target() { # $1=owner/name $2=number
+  gh api graphql -f owner="${1%%/*}" -f repo="${1#*/}" -F number="$2" -f query='
+    query($owner:String!,$repo:String!,$number:Int!){viewer{login} repository(owner:$owner,name:$repo){
+      pullRequest(number:$number){state headRefOid
+        reviews(states:PENDING,first:5){nodes{author{login}}}}}}' </dev/null \
+    | jq -ce '.data.viewer.login as $me | .data.repository.pullRequest | select(. != null)
+        | { state: (.state | ascii_downcase), head: .headRefOid,
+            pending: any((.reviews.nodes // [])[]; (.author.login // "") == $me) }'
+}
+# The diff of a pull request, file by file, as the forge shows it.
+forge_pr_patches() { # $1=owner/name $2=number -> [{filename, patch}]
+  gh api "repos/$1/pulls/$2/files?per_page=100" --paginate </dev/null \
+    | jq -sc 'add // [] | map({filename, patch: (.patch // "")})'
+}
+# Creates a pending review (no event: nothing is submitted) and prints its address.
+forge_review_create() { # $1=owner/name $2=number $3=file with the request
+  gh api "repos/$1/pulls/$2/reviews" -X POST --input "$3" </dev/null | jq -r '.html_url // empty'
+}
+
+# jq over reviews.json: the request that posts the findings of $k, plus how
+# many of them became comments on a line (`inline`) and how many went into the
+# text (`loose`). $patches[0] is forge_pr_patches; $all or the indexes in $only
+# say which findings go; $summary whether the agent's summary leads the text.
+REVIEW_POST_JQ='
+def right_lines:   # the lines of the new file a patch shows: added and context lines
+  reduce ((.patch // "") | split("\n")[]) as $l ({n: 0, lines: []};
+    if ($l | startswith("@@")) then .n = (($l | capture("\\+(?<s>[0-9]+)").s) | tonumber)
+    elif ($l | startswith("+")) or ($l | startswith(" ")) then .lines += [.n] | .n += 1
+    else . end) | .lines;
+def mark:
+  if .severity == "blocker" then "**Blocker:** " elif .severity == "major" then "**Major:** "
+  elif .severity == "nit" then "**Nit:** " else "" end;
+($patches[0] | map({key: .filename, value: right_lines}) | from_entries) as $lines
+| .[$k].findings as $f
+| [ $f.comments | to_entries[] | .key as $i | select($all or ($only | index($i)) != null) | .value
+    | .path |= (sub("^\\./"; "") | sub("^/"; ""))
+    | . as $c | . + {inline: ($c.line > 0 and ((($lines[$c.path] // []) | index($c.line)) != null))} ] as $chosen
+| [$chosen[] | select(.inline)] as $inline
+| [$chosen[] | select(.inline | not)] as $loose
+| { inline: ($inline | length), loose: ($loose | length),
+    payload: {
+      commit_id: $f.head,
+      body: ([ (if $summary then $f.summary else "" end),
+               ([$loose[] | "- "
+                   + (if .path == "" then "" else "`\(.path)\(if .line > 0 then ":\(.line)" else "" end)` " end)
+                   + mark + .body] | join("\n")) ]
+             | map(select(. != "")) | join("\n\n")),
+      comments: [$inline[] | {path, line, side: "RIGHT", body: (mark + .body)}] } }
+'
+
+review_posted() { # $1=key $2=commit $3=comments on a line $4=findings in the text $5=address of the review
+  update_reviews_json --arg k "$1" --arg h "$2" --argjson c "$3" --argjson b "$4" --arg u "$5" \
+      --arg now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '
+    if has($k) then .[$k].posted = {at: $now, head: $h, comments: $c, inBody: $b, url: $u} else . end'
+}
+
+cmd_review_post() { # $1=review key [$2=all|none|indexes of the findings to post, "0,2,5"] [$3=no-summary]
+  local key=$1 selection=${2:-all} repository number head target patches request built url
+  local only='[]' all=false summary=true usage="usage: handzoff review-post REVIEW-KEY [all|none|0,2,5] [no-summary]"
+  is_review_key "$key" || die "$usage"
+  require_key review-post "$key"
+  case "$selection" in
+    all)  all=true ;;
+    none) ;;
+    *)    [[ "$selection" =~ '^[0-9]+(,[0-9]+)*$' ]] || die "$usage"
+          only="[$selection]" ;;
+  esac
+  if [[ "${3:-}" == "no-summary" ]]; then summary=false; fi
+  repository=$(review_field "$key" repository) number=$(review_field "$key" number)
+  [[ -n "$repository" && -n "$number" ]] || die "no review is recorded as $key"
+  head=$(jq -r --arg k "$key" '.[$k].findings.head // empty' "$REVIEWS_FILE")
+  [[ -n "$head" ]] || die "the review of $repository#$number has no findings to post"
+  require_forge
+  target=$(forge_review_target "$repository" "$number") \
+    || die "could not read $repository#$number from the forge (check: gh auth status)"
+  [[ "$(jq -r .state <<<"$target")" == "open" ]] || die "$repository#$number is not open any more"
+  [[ "$(jq -r .head <<<"$target")" == "$head" ]] \
+    || die "the author pushed to $repository#$number since the agent's review: review again before posting"
+  [[ "$(jq -r .pending <<<"$target")" != "true" ]] \
+    || die "you already have a draft review on $repository#$number: submit or discard it on GitHub first"
+  patches=$(mktemp -t handzoff-review) request=$(mktemp -t handzoff-review) || die "could not create a temporary file"
+  if ! forge_pr_patches "$repository" "$number" >"$patches"; then
+    command rm -f -- "${patches:?}" "${request:?}"
+    die "could not read the diff of $repository#$number from the forge"
+  fi
+  built=$(jq -c --arg k "$key" --slurpfile patches "$patches" --argjson only "$only" --argjson all "$all" \
+            --argjson summary "$summary" "$REVIEW_POST_JQ" "$REVIEWS_FILE") || built=""
+  if [[ -z "$built" ]] || ! jq -e '.payload.body != "" or (.payload.comments | length) > 0' <<<"$built" >/dev/null; then
+    command rm -f -- "${patches:?}" "${request:?}"
+    die "nothing to post for $repository#$number: no finding and no summary was chosen"
+  fi
+  # a dry run reads the forge and shows the request it would send
+  if dry; then
+    command rm -f -- "${patches:?}" "${request:?}"
+    info "would post a draft review on $repository#$number: $(jq -r .inline <<<"$built") comment(s) on lines, $(jq -r .loose <<<"$built") in its text"
+    jq .payload <<<"$built"
+    return 0
+  fi
+  jq -c .payload <<<"$built" >"$request"
+  if ! url=$(forge_review_create "$repository" "$number" "$request"); then
+    command rm -f -- "${patches:?}" "${request:?}"
+    die "GitHub did not take the draft review of $repository#$number"
+  fi
+  command rm -f -- "${patches:?}" "${request:?}"
+  review_posted "$key" "$head" "$(jq -r .inline <<<"$built")" "$(jq -r .loose <<<"$built")" "$url"
+  info "posted a draft review on $repository#$number: $(jq -r .inline <<<"$built") comment(s) on lines, $(jq -r .loose <<<"$built") in its text. Read it through and submit it on GitHub."
 }
 
 # Starts an agent review of a pull request; a review of the same pull request
@@ -2287,6 +2410,7 @@ case "${1:-run}" in
       "$REVIEW_REPOS/acme__web" "$REVIEW_REPOS/acme__web/.worktrees/rv_acme_web-32" 0000old
     print -r -- '{"verdict":"Request changes","summary":"Paging skips the last page.","comments":[{"path":"src/page.ts","line":42,"severity":"BLOCKER","body":"Off by one: `<` drops the \"last\" page."},{"path":"README.md","line":"7","severity":"picky","body":"Typo."},{"path":"src/gone.ts","body":""},"noise"]}' >"$STATE_DIR/findings.json"
     review_finished rv_acme_web-32 "$(review_findings "$STATE_DIR/findings.json")" 0000old
+    review_posted rv_acme_web-32 0000old 1 1 "https://github.com/acme/web/pull/32#pullrequestreview-7"
     review_register rv_acme_web-35 "$(review_pr 35 Cache bob ABC-35)" /src/web /src/web/.worktrees/rv_acme_web-35 0123abc
     print -r -- '{"verdict":"approve","summary":"Small and correct."}' >"$STATE_DIR/findings.json"
     review_finished rv_acme_web-35 "$(review_findings "$STATE_DIR/findings.json")" 0123abc
@@ -2479,6 +2603,9 @@ Continue working on ticket $key from where you left off. Do not ask again unless
   review)
     [[ -n "${2:-}" ]] || die "usage: handzoff review OWNER/REPO#NUMBER"
     cmd_review "$2"
+    ;;
+  review-post)
+    cmd_review_post "${2:-}" "${3:-}" "${4:-}"
     ;;
   pr-fix)
     require_key pr-fix "${2:-}"
