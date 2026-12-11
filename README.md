@@ -363,8 +363,10 @@ confines them in two layers instead:
   workspace is allowed, editing is allowed only inside the ticket's worktrees.
 - **macOS sandbox** (`sandbox-exec`): the agent process can read anything your
   user can, but can write only to the ticket's worktrees, temp directories,
-  `~/Library`, and the `~/.npm` and `~/.nuget` caches. Add your toolchain's
-  caches with `SANDBOX_WRITE_DIRS` in `config.env`.
+  `~/Library`, and the `~/.npm` and `~/.nuget` caches. An agent reviewing
+  someone else's pull request gets only `~/Library/Caches` and
+  `~/Library/Developer` of `~/Library`. Add your toolchain's caches with
+  `SANDBOX_WRITE_DIRS` in `config.env`.
 
 The sandbox limits writes, not reads or network access: an agent can read
 files outside the workspace and can reach the internet. Do not point it at

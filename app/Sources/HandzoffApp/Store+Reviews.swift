@@ -68,6 +68,13 @@ extension Store {
     /// is stopped if it still runs.
     func discardReview(_ key: String) {
         guard !Self.liveDemo, ReviewKey.isReview(key) else { return }
+        // a start still pending would settle only on a record, which is going:
+        // the row would stay "starting" and refuse a new start
+        if let target = reviews.entries[key]?.target {
+            for id in pendingReviews.keys where id.caseInsensitiveCompare(target) == .orderedSame {
+                pendingReviews.removeValue(forKey: id)
+            }
+        }
         runScript(["rm-worktrees", key]) { [weak self] _ in self?.refreshLocal() }
     }
 
