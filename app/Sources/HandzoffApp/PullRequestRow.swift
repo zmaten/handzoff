@@ -114,8 +114,14 @@ struct PullRequestRow: View {
     var onFindings: () -> Void = {}
     var onReviewLog: () -> Void = {}
     var onDiscardReview: () -> Void = {}
+    /// The user may approve it from here (`ListedPullRequest.offersApproval`).
+    var offersApproval = false
+    /// An approval is on its way to the forge.
+    var approving = false
+    /// Asks to confirm, then approves.
+    var onApprove: () -> Void = {}
     /// What the keyboard cursor is on, when it is on this row.
-    enum Focus { case row, ticket, findings, review }
+    enum Focus { case row, ticket, findings, review, approve }
     var focus: Focus?
     @UState private var hovering = ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT_HOVER"] == "1"
 
@@ -170,6 +176,12 @@ struct PullRequestRow: View {
         case .none: return hovering || focus != nil
         case .ready(_, let outdated): return outdated && (hovering || focus != nil)
         }
+    }
+
+    /// The approve button shows under the pointer or the cursor, and stays
+    /// while the approval is on its way.
+    private var showsApproveButton: Bool {
+        offersApproval && (approving || hovering || focus != nil)
     }
 
     private var detailHelp: String {
@@ -307,6 +319,18 @@ struct PullRequestRow: View {
                 .opacity(showsReviewButton ? 1 : 0)
                 .frame(width: offersReview ? nil : 0)
                 .clipped()
+            // Approve: asks first, then submits. Like the review button, it
+            // keeps its room on rows that offer it, so hovering moves nothing.
+            Button(action: onApprove) { Image(systemName: approving ? "ellipsis" : "checkmark.circle") }
+                .buttonStyle(.plain)
+                .font(.system(size: RowActionStyle.iconSize))
+                .foregroundStyle(approving ? Color.secondary : Color.green)
+                .rowActionHover(tint: .green, focused: focus == .approve)
+                .help(approving ? "Approving…" : "Approve this pull request on GitHub")
+                .disabled(approving || !offersApproval)
+                .opacity(showsApproveButton ? 1 : 0)
+                .frame(width: offersApproval ? nil : 0)
+                .clipped()
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
@@ -328,6 +352,7 @@ struct PullRequestRow: View {
                 .action("Copy link", symbol: "link", onCopyLink),
                 .action("Show ticket \(ticket ?? "")", symbol: "ticket", enabled: ticket != nil, onTicket),
                 .divider,
+                .action("Approve…", symbol: "checkmark.circle", enabled: offersApproval && !approving, onApprove),
                 .action(reviewMenuTitle, symbol: "sparkles", enabled: offersReview && review.offersStart, onReview),
                 .action("Show the agent's findings", symbol: "list.bullet.rectangle",
                         enabled: findings != nil, onFindings),

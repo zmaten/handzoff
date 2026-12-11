@@ -49,6 +49,8 @@ struct PanelView: View {
     @UState private var promptTicket: Ticket?
     /// The agent review whose findings are on screen.
     @UState private var findingsReview: ReviewSheetItem?
+    /// The pull request the user is asked to confirm an approval of.
+    @UState private var approvalTarget: ListedPullRequest?
     @UState private var showPalette = false
     @UState private var searchText = ""
     /// Sections whose untouched ("Not started") rows are unfolded.
@@ -164,6 +166,9 @@ struct PanelView: View {
             )
             .padding(.horizontal, 8)
             .padding(.top, 8)
+            // a refresh can re-sort the rows under a still pointer: the
+            // label bubble would then name another row's labels
+            .onChange(of: store.pullRequestList) { _ in LabelBubble.shared.hideAll() }
             .onChange(of: searchText) { _ in
                 if onlineMode {
                     onlineMode = false
@@ -342,6 +347,18 @@ struct PanelView: View {
         .sheet(item: $findingsReview) { review in
             FindingsSheetView(key: review.id)
                 .environmentObject(store)
+        }
+        .confirmationDialog(
+            "Approve \(approvalTarget?.reference ?? "")?",
+            isPresented: Binding(get: { approvalTarget != nil }, set: { if !$0 { approvalTarget = nil } }),
+            titleVisibility: .visible,
+            presenting: approvalTarget
+        ) { listed in
+            Button("Approve") { store.approvePullRequest(listed) }
+            Button("Cancel", role: .cancel) {}
+        } message: { listed in
+            Text("\(listed.pr.title)\n\nSubmits an approval on GitHub at commit \(String(listed.pr.head.prefix(7))). "
+                 + "\(listed.author.isEmpty ? "The author" : listed.author) sees it at once.")
         }
         .sheet(isPresented: $showPalette) {
             CommandPaletteView()
@@ -912,6 +929,7 @@ struct PanelView: View {
         let review = store.agentReview(for: listed)
         if case .ready = review { slots.append(.findings) }
         if store.agentMayReview(listed), review.offersStart { slots.append(.review) }
+        if listed.offersApproval { slots.append(.approve) }
         return slots
     }
 
@@ -922,6 +940,7 @@ struct PanelView: View {
         case .ticket: if let ticket = store.ticketKey(for: listed) { showTicket(ticket) }
         case .findings: if let key = store.reviewKey(for: listed) { findingsReview = ReviewSheetItem(id: key) }
         case .review: store.startReview(listed)
+        case .approve: if listed.offersApproval { approvalTarget = listed }
         }
     }
 
@@ -954,6 +973,9 @@ struct PanelView: View {
             onFindings: { runPullRequest(listed, .findings) },
             onReviewLog: { if let reviewKey { store.openReviewLog(reviewKey) } },
             onDiscardReview: { if let reviewKey { store.discardReview(reviewKey) } },
+            offersApproval: reviewable && listed.offersApproval,
+            approving: store.approvingPullRequests.contains(listed.id),
+            onApprove: { runPullRequest(listed, .approve) },
             focus: slot(id).map { slots.indices.contains($0 - 1) ? slots[$0 - 1] : .row }
         )
         .id(id)

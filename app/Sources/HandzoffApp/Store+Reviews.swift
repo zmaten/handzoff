@@ -112,6 +112,23 @@ extension Store {
         }
     }
 
+    /// Approves someone else's pull request at the head the row shows. Unlike
+    /// `postReview` this is submitted, so the author sees it at once: it only
+    /// runs after the user confirmed it. The engine refuses when the author
+    /// pushed since; the panel's banner then says so.
+    func approvePullRequest(_ listed: ListedPullRequest) {
+        let id = listed.id
+        guard !Self.liveDemo, listed.offersApproval, !approvingPullRequests.contains(id) else { return }
+        approvingPullRequests.insert(id)
+        runScript(["approve", id, listed.pr.head]) { [weak self] _ in
+            guard let self else { return }
+            self.approvingPullRequests.remove(id)
+            self.refreshLocal()
+            // the row moves to "Approved by you"
+            self.syncPullRequestList()
+        }
+    }
+
     func copyReviewMarkdown(_ key: String, only: Set<Int>? = nil, summary: Bool = true) {
         guard let text = reviews.entries[key]?.markdown(only: only, summary: summary), !text.isEmpty else { return }
         NSPasteboard.general.clearContents()

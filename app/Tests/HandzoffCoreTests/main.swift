@@ -1023,6 +1023,18 @@ func testPullRequestList() {
     checkEqual(review(.commented, head: true), .waitingOnAuthor, "review: nothing pushed since the comments")
     checkEqual(review(.dismissed), .updated, "review: a dismissed review wants another look")
     checkEqual(review(.approved), .approved, "review: an approval stands although more was pushed")
+    func approvable(draft: Bool = false, requested: Bool = false, _ reviewed: ListedPullRequest.Reviewed = .none,
+                    head: Bool = false) -> Bool {
+        ListedPullRequest(PullRequest(repo: "web", number: 1, draft: draft, head: "abc1234"), repository: "acme/web",
+                          requested: requested, reviewed: reviewed, reviewedHead: head).offersApproval
+    }
+    check(approvable(requested: true), "approve: a review request offers it")
+    check(approvable(requested: true, .approved, head: true), "approve: so does a repeated request")
+    check(approvable(.changesRequested), "approve: and a push since the user's review")
+    check(!approvable(draft: true, requested: true), "approve: never a draft")
+    check(!approvable(requested: true, .pending), "approve: not over the user's unsubmitted review")
+    check(!approvable(.approved), "approve: not once approved")
+    check(!approvable(.commented, head: true), "approve: not while waiting on the author")
     check(ListedState.reviewRequested.needsYou && ListedState.updated.needsYou && ListedState.failingChecks.needsYou,
           "requests, updates and failures need the user")
     check(!ListedState.approved.needsYou && !ListedState.waitingOnAuthor.needsYou && !ListedState.draft.needsYou
