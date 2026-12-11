@@ -95,6 +95,16 @@ handzoff check
 Run `./install.sh` again to update after a `git pull`. It never overwrites
 your config or data. `HANDZOFF_NO_APP=1 ./install.sh` installs only the CLI.
 
+With [Homebrew](https://brew.sh), the same without a checkout:
+
+```sh
+brew tap zmaten/handzoff https://github.com/zmaten/handzoff
+brew install --HEAD handzoff && handzoff-setup
+```
+
+`handzoff-setup` is the installer above with the app already built; run it
+again after a `brew upgrade`.
+
 ## Connect a model (Claude or OpenAI)
 
 Agents run through OpenCode, so a model reaches them through an OpenCode
