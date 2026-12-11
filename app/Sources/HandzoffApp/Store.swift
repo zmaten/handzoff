@@ -99,6 +99,9 @@ final class Store: ObservableObject {
     /// Only that run's failure gives way to the pull request; a later test
     /// run reports its own outcome.
     var publishedTestRuns: [String: Int] = [:]
+    /// Ticket → the pull request follow-up (`pr-fix`, `pr-review`) its latest
+    /// prompt-mode run was, so Retry repeats that and not a typed prompt.
+    var lastFollowUps: [String: String] = [:]
     @Published var lastError: String?
     /// True while at least one section is showing its last successful cache.
     @Published var isOffline = false
@@ -168,6 +171,7 @@ final class Store: ObservableObject {
         seenKeys = Set(defaults.stringArray(forKey: "seenTickets") ?? [])
         reactivatedKeys = Set(defaults.stringArray(forKey: Self.reactivatedKey) ?? [])
         publishedTestRuns = defaults.dictionary(forKey: Self.publishedTestRunsKey) as? [String: Int] ?? [:]
+        lastFollowUps = defaults.dictionary(forKey: Self.lastFollowUpsKey) as? [String: String] ?? [:]
 
         recentModels = defaults.stringArray(forKey: Self.recentModelsKey) ?? []
 
@@ -943,6 +947,10 @@ final class Store: ObservableObject {
 
     /// Re-runs whichever phase failed. Falls back to implement for legacy entries.
     func retryFailingPhase(_ ticket: Ticket) {
+        if agentStates.entries[ticket.key]?.mode == "prompt", let followUp = lastFollowUps[ticket.key] {
+            beginAction("prompt", for: ticket.key, arguments: [followUp, ticket.key])
+            return
+        }
         if agentStates.entries[ticket.key]?.mode == "prompt",
            let prompt = lastPrompts[ticket.key], !prompt.isEmpty {
             startPrompt(ticket, prompt: prompt)
@@ -1131,6 +1139,7 @@ final class Store: ObservableObject {
         persistSnoozed()
         lastPrompts.removeValue(forKey: ticket.key)
         persistLastPrompts()
+        rememberFollowUp(nil, for: ticket.key)
         newKeys.remove(ticket.key)
         persistNew()
         runScript(["rm-worktrees", ticket.key])
@@ -1194,6 +1203,7 @@ final class Store: ObservableObject {
         activateForWork(ticket)
         lastPrompts[ticket.key] = trimmed
         persistLastPrompts()
+        rememberFollowUp(nil, for: ticket.key)
         newKeys.remove(ticket.key)
         persistNew()
         beginAction("prompt", for: ticket.key,

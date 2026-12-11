@@ -73,12 +73,25 @@ extension Store {
     /// Hands the failing checks of the ticket's pull requests to the agent.
     /// The agent changes the worktree only; publishing stays a click.
     func fixFailingChecks(_ ticket: Ticket) {
-        beginAction("prompt", for: ticket.key, arguments: ["pr-fix", ticket.key])
+        startFollowUp("pr-fix", for: ticket)
     }
 
     /// Hands the unresolved review comments to the agent, on the same terms.
     func addressReviewComments(_ ticket: Ticket) {
-        beginAction("prompt", for: ticket.key, arguments: ["pr-review", ticket.key])
+        startFollowUp("pr-review", for: ticket)
+    }
+
+    private func startFollowUp(_ command: String, for ticket: Ticket) {
+        rememberFollowUp(command, for: ticket.key)
+        beginAction("prompt", for: ticket.key, arguments: [command, ticket.key])
+    }
+
+    /// Records which follow-up a ticket's prompt-mode run is; nil when the
+    /// next run is a typed prompt.
+    func rememberFollowUp(_ command: String?, for key: String) {
+        guard lastFollowUps[key] != command else { return }
+        lastFollowUps[key] = command
+        defaults.set(lastFollowUps, forKey: Self.lastFollowUpsKey)
     }
 
     /// The agent's notes on what it did about each review thread.
@@ -214,6 +227,7 @@ extension Store {
     static let pullRequestMarksKey = "pullRequestMarks"
     static let reactivatedKey = "pullRequestReactivated"
     static let publishedTestRunsKey = "pullRequestTestRuns"
+    static let lastFollowUpsKey = "pullRequestFollowUps"
 
     /// Settles a ticket the way a Jira status does: no undo banner.
     private func settleQuietly(_ ticket: Ticket) {
