@@ -34,7 +34,7 @@ handzoff — hand Jira tickets to opencode agents working in git worktrees
 Usage: handzoff <command> [TICKET-KEY] [TEXT]
 
 Setup
-  check                 verify dependencies, Jira login and the repo mapping
+  check                 verify dependencies, the agent model, Jira login and the repo mapping
   demo                  open the app on a made-up board: a look before anything is set up
   help                  this text
 
@@ -428,6 +428,25 @@ session_refresh() { # $1=key
   fi
 }
 
+# An agent whose model is not available exits 0 with nothing done, so say so
+# here. Ask OpenCode the way an agent run does (isolated store), since the
+# isolated store only registers built-in providers plus those in the global
+# config. Without AGENT_MODEL OpenCode picks a model of a connected provider.
+check_model() {
+  mkdir -p "${OC_DB:h}"
+  local -a oc=(env -u OPENCODE_SERVER_PASSWORD -u OPENCODE_SERVER_USERNAME OPENCODE_DB="$OC_DB" opencode)
+  if [[ -n "${AGENT_MODEL:-}" ]]; then
+    if "${oc[@]}" models </dev/null 2>/dev/null | grep -qxF -- "$AGENT_MODEL"; then
+      info "model $AGENT_MODEL is available"
+    else
+      info "WARNING: model $AGENT_MODEL is not available to agents — connect its provider (run: opencode auth login) or pick another model"
+    fi
+  elif ! "${oc[@]}" auth list </dev/null 2>/dev/null | grep -qwE 'stored|environment'; then
+    info "WARNING: OpenCode has no model provider connected (run: opencode auth login)"
+  fi
+  return 0
+}
+
 # --- Jira ----------------------------------------------------------------------
 cmd_check() {
   local bin
@@ -440,6 +459,7 @@ cmd_check() {
   elif ! gh auth status >/dev/null 2>&1; then
     info "optional: the GitHub CLI is not signed in (run: gh auth login)"
   fi
+  check_model
   require_jira
   local name
   name=$(curl -sfu "$JIRA_EMAIL:$JIRA_API_TOKEN" "$JIRA_SITE/rest/api/3/myself" | jq -r .displayName) \

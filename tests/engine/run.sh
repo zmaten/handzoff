@@ -40,6 +40,10 @@ EOF
 # opencode stub: `run [-m MODEL] PROMPT` writes the artifact its phase owes
 cat >$BIN/opencode <<'EOF'
 #!/bin/zsh
+case $1 in   # `handzoff check` asks which models and credentials exist
+  models) print -l opencode/free-model acme/model; exit 0 ;;
+  auth)   [[ -f $HOME/opencode-auth ]] && print "Acme            API key                     stored"; exit 0 ;;
+esac
 key=${PWD:t}
 prompt=${@[-1]}
 print -r -- "$PWD" >>$HOME/opencode-cwds.log
@@ -161,6 +165,16 @@ check "demo app runs on scratch paths" \
   'grep -qx "HANDZOFF_HOME=${demo_env[1]:h}/home" $demo_env && grep -qx "HANDZOFF_CONTEXT_DIR=${demo_env[1]:h}/context" $demo_env'
 check "demo app has no engine behind its buttons" 'grep -qx "HANDZOFF_CLI=/usr/bin/true" $demo_env && grep -qx "HANDZOFF_DEMO=live" $demo_env'
 check "the caller's environment does not follow the demo app" '! grep -q "^LEAKED=" $demo_env'
+# check stops at the unreachable Jira site, after the model checks
+out=$(AGENT_MODEL=acme/model $ENGINE check 2>&1)
+check "check finds the configured model" '[[ $out == *"model acme/model is available"* ]]'
+out=$(AGENT_MODEL=gone/model $ENGINE check 2>&1)
+check "check warns when the model is not available" '[[ $out == *"WARNING: model gone/model is not available"* ]]'
+out=$(AGENT_MODEL= $ENGINE check 2>&1)
+check "check warns when no provider is connected" '[[ $out == *"no model provider connected"* ]]'
+touch $HOME/opencode-auth
+out=$(AGENT_MODEL= $ENGINE check 2>&1)
+check "check is quiet when a provider is connected" '[[ $out != *"no model provider"* && $out == *"Jira"* ]]'
 check "a key that is not a Jira key is refused" '! $ENGINE analyze ../../etc >/dev/null 2>&1'
 check "the refusal is reported in script-status.json" \
   '[[ $(jq -r .exit $STATE/script-status.json) == 1 && $(jq -r .error $STATE/script-status.json) == *usage* ]]'
