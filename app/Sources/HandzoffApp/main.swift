@@ -21,6 +21,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var statusItem: NSStatusItem?
     var panel: NSPanel?
     var clickMonitor: Any?
+    /// Key presses in the panel: arrows, Return, Escape.
+    private let keyboard = PanelKeyboard()
+    /// The app that had the keyboard before the panel took it, so closing
+    /// the panel from the keyboard can hand it back.
+    private var previousApp: NSRunningApplication?
+    private var shortcutObserver: NSObjectProtocol?
     /// Top edge of the panel, held constant when the window grows downward.
     private var panelTopY: CGFloat = 0
     /// Last content-derived height we applied. Auto-fit only reacts when this
@@ -127,7 +133,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             guard let store = self?.store else { return }
             store.openPullRequests(Ticket(key: key, summary: "", status: ""))
         }
+        notifier.onOpenPage = { [weak self] address in
+            self?.store.openWebPage(address)
+        }
         notifier.activate()
+
+        keyboard.onClose = { [weak self] in self?.hidePanel(restoreFocus: true) }
+        keyboard.start()
+        // the harness and the demo run beside the installed app: they must
+        // not take its shortcut
+        if !autotest && !demo {
+            GlobalHotKey.shared.onPress = { [weak self] in self?.hotKeyPressed() }
+            registerShortcut()
+            shortcutObserver = NotificationCenter.default.addObserver(
+                forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated { self?.registerShortcut() }
+            }
+        }
 
         if autotest { startAutotest() }
         if demo { startDemo(calm: demoMode == "calm") }
@@ -225,6 +248,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.autotestRounds += 1
                 print("AUTOTEST round \(self.autotestRounds)")
                 self.store.testInject(round: self.autotestRounds)
+                // walk the cursor while the rows churn under it; nothing is
+                // ever activated, so no agent starts
+                let walk: [PanelKey] = [.move(.down), .move(.down), .move(.right), .move(.right),
+                                        .move(.left), .move(.down), .move(.up), .move(.left)]
+                self.keyboard.keys.send(walk[self.autotestRounds % walk.count])
                 guard self.autotestRounds >= 30 else { return }
                 self.writeSnapshot()
                 self.writeSheetSnapshot()
@@ -320,11 +348,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         print("AUTOTEST snapshot \(path) \(Int(rep.size.width))x\(Int(rep.size.height))")
     }
 
+    /// Settings stores the shortcut in UserDefaults; any change there
+    /// re-registers it (a no-op when it is the same one).
+    private func registerShortcut() {
+        let shortcut = GlobalShortcut.stored(UserDefaults.standard.string(forKey: GlobalShortcut.key))
+        if !GlobalHotKey.shared.register(shortcut) {
+            FileHandle.standardError.write(Data("handzoff: could not register \(shortcut.label)\n".utf8))
+        }
+    }
+
+    /// The global shortcut: shows the panel with the keyboard in it, hands
+    /// the keyboard back when the panel already has it.
+    private func hotKeyPressed() {
+        guard let panel, panel.isVisible else {
+            showPanel(fromKeyboard: true)
+            return
+        }
+        // a sheet (a prompt being written, Settings) is never dismissed by
+        // the shortcut; it only comes back to the front
+        if let sheet = panel.attachedSheet {
+            NSApp.activate(ignoringOtherApps: true)
+            sheet.makeKeyAndOrderFront(nil)
+        } else if NSApp.isActive && panel.isKeyWindow {
+            hidePanel(restoreFocus: true)
+        } else {
+            rememberFrontApp()
+            NSApp.activate(ignoringOtherApps: true)
+            panel.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    private func rememberFrontApp() {
+        let front = NSWorkspace.shared.frontmostApplication
+        if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier { previousApp = front }
+    }
+
     @objc private func togglePanel() {
         if let panel, panel.isVisible {
             hidePanel()
             return
         }
+        showPanel(fromKeyboard: false)
+    }
+
+    private func showPanel(fromKeyboard: Bool) {
         guard let button = statusItem?.button, let window = button.window,
               let screenFrame = window.screen?.visibleFrame else { return }
         // A panel that reports !isVisible can still be on screen (e.g. after
@@ -333,7 +400,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // swallows clicks. Tear down every earlier panel first.
         closeAllPanels()
 
-        let rootView = PanelView(onResizeContent: { [weak self] height in
+        let rootView = PanelView(keyboard: keyboard, startsSelected: fromKeyboard,
+                                 onResizeContent: { [weak self] height in
             self?.resizePanel(toContentHeight: height + (Store.liveDemo ? DemoBanner.height : 0))
         }).modifier(DemoBannerHost()).modifier(PanelBackdrop()).environmentObject(store)
         snapshotSource = AnyView(rootView)
@@ -368,6 +436,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // Liquid Glass on macOS 26+, rounded masked layer before that
         panel.contentView = LiquidGlass.container(around: hosting, size: size)
         panel.initialFirstResponder = nil
+        rememberFrontApp()
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         // Opening the panel must not focus the search field; clear the field's
@@ -375,6 +444,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         panel.makeFirstResponder(nil)
         DispatchQueue.main.async { panel.makeFirstResponder(nil) }
         self.panel = panel
+        keyboard.panel = panel
 
         clickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor in self?.hidePanel() }
@@ -419,10 +489,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         isLiveResizing = false
     }
 
-    private func hidePanel() {
+    /// `restoreFocus`: the panel was closed from the keyboard, so the app
+    /// that had the keyboard before gets it back. A click elsewhere already
+    /// activates whatever was clicked.
+    private func hidePanel(restoreFocus: Bool = false) {
         panel?.orderOut(nil)
         if let monitor = clickMonitor { NSEvent.removeMonitor(monitor) }
         clickMonitor = nil
+        guard restoreFocus, NSApp.isActive, let app = previousApp, !app.isTerminated else { return }
+        if #available(macOS 14.0, *) {
+            NSApp.yieldActivation(to: app)
+            app.activate(from: .current, options: [])
+        } else {
+            app.activate(options: [])
+        }
     }
 
     /// Closes the current panel and any earlier one still around, so only

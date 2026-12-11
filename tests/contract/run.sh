@@ -1,12 +1,12 @@
 #!/usr/bin/env zsh
 # Engine ↔ app contract, engine side.
 #
-# The engine writes agents.json, sessions.json, prs.json, script-status.json and
-# the agent question file; the app decodes them (app/Sources/HandzoffCore). Both
-# sides also read test-report verdicts, by rules that must stay equal. This
-# script regenerates those files with the engine's own writers and compares
-# them with the committed fixtures, which the Swift tests decode
-# (testContractFixtures in app/Tests/HandzoffCoreTests/main.swift).
+# The engine writes agents.json, sessions.json, prs.json, pr-list.json,
+# script-status.json and the agent question file; the app decodes them
+# (app/Sources/HandzoffCore). Both sides also read test-report verdicts, by
+# rules that must stay equal. This script regenerates those files with the
+# engine's own writers and compares them with the committed fixtures, which the
+# Swift tests decode (testContractFixtures in app/Tests/HandzoffCoreTests/main.swift).
 #
 #   tests/contract/run.sh            check: fails when the engine's output changed
 #   tests/contract/run.sh --update   rewrite the fixtures after a deliberate change
@@ -33,6 +33,7 @@ jq -S '.ts = 0' "$S/script-status.json" >"$T/out/script-status.json"
 jq -S . "$S/question.json" >"$T/out/question.json"
 jq -S . "$S/verdicts.json" >"$T/out/verdicts.json"
 jq -S . "$S/prs.json" >"$T/out/prs.json"
+jq -S . "$S/pr-list.json" >"$T/out/pr-list.json"
 
 if [[ "${1:-}" == "--update" ]]; then
   mkdir -p "$FIXTURES"

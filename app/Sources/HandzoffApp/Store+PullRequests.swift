@@ -108,23 +108,86 @@ extension Store {
     }
 
     func openPullRequest(_ pr: PullRequest) {
-        guard let url = URL(string: pr.url), url.scheme?.hasPrefix("http") == true else { return }
+        openWebPage(pr.url)
+    }
+
+    /// Opens a page of the forge in the browser; anything but a web address
+    /// is ignored.
+    func openWebPage(_ address: String) {
+        guard let url = URL(string: address), url.scheme?.hasPrefix("http") == true else { return }
         NSWorkspace.shared.open(url)
+    }
+
+    /// The demo board and the churn harness show made-up data; the forge is
+    /// not asked and nothing is announced.
+    nonisolated static var usesMadeUpData: Bool {
+        let environment = ProcessInfo.processInfo.environment
+        return environment["HANDZOFF_AUTOTEST"] != nil || environment["HANDZOFF_DEMO"] != nil
+    }
+
+    private var mayAskForge: Bool {
+        !Self.usesMadeUpData && ProcessInfo.processInfo.environment["HANDZOFF_FORCE_OFFLINE"] == nil
     }
 
     /// Asks the engine to read every pull request's state again. Runs in the
     /// background on a timer; a run already under way is not doubled.
     func syncPullRequests() {
-        let environment = ProcessInfo.processInfo.environment
-        guard !syncingPullRequests,
-              environment["HANDZOFF_AUTOTEST"] == nil, environment["HANDZOFF_DEMO"] == nil,
-              environment["HANDZOFF_FORCE_OFFLINE"] == nil else { return }
+        guard !syncingPullRequests, mayAskForge else { return }
         syncingPullRequests = true
         runScript(["pr-sync"]) { [weak self] _ in
             self?.syncingPullRequests = false
             self?.refreshLocal()
         }
     }
+
+    /// Asks the engine to read the user's pull request list again: on the
+    /// same timer, and when the user looks at the list. `atMostEvery` keeps a
+    /// tab switch from asking the forge again seconds after the last answer.
+    func syncPullRequestList(atMostEvery interval: TimeInterval = 0) {
+        guard !syncingPullRequestList, mayAskForge,
+              Date().timeIntervalSince(lastPullRequestListSync) >= interval else { return }
+        syncingPullRequestList = true
+        lastPullRequestListSync = Date()
+        runScript(["pr-list"]) { [weak self] _ in
+            self?.syncingPullRequestList = false
+            self?.refreshLocal()
+        }
+    }
+
+    /// The ticket a listed pull request belongs to: the one handzoff follows
+    /// it for, else the key its branch or title names.
+    func ticketKey(for listed: ListedPullRequest) -> String? {
+        let url = listed.pr.url
+        if !url.isEmpty,
+           let followed = pullRequests.entries.first(where: { $0.value.contains { $0.url == url } }) {
+            return followed.key
+        }
+        return listed.ticket.isEmpty ? nil : listed.ticket
+    }
+
+    /// Announces pull requests that newly ask for the user's review: a
+    /// request, a repeated request, or a push after their review. What was
+    /// last seen is persisted, so a request that arrived while the app was
+    /// not running is still news; the first list ever read only takes stock.
+    /// A pull request that stops asking is forgotten, so its next request is
+    /// announced again.
+    func announceReviewRequests() {
+        guard !pullRequestList.syncedAt.isEmpty, !Self.usesMadeUpData else { return }
+        let stored = defaults.dictionary(forKey: Self.reviewMarksKey) as? [String: String]
+        var marks: [String: String] = [:]
+        for listed in pullRequestList.review {
+            let state = listed.reviewState
+            guard state == .reviewRequested || state == .reviewAgain || state == .updated else { continue }
+            marks[listed.id] = state.label
+            if let stored, stored[listed.id] != state.label {
+                notifier.postReview(id: listed.id, title: "\(state.label): \(listed.reference)",
+                                    body: listed.pr.title, url: listed.pr.url)
+            }
+        }
+        if marks != stored { defaults.set(marks, forKey: Self.reviewMarksKey) }
+    }
+
+    static let reviewMarksKey = "reviewRequestMarks"
 
     /// Runs the engine and reports its exit status on the main actor.
     func runScript(_ arguments: [String], completion: @escaping @MainActor (Int32) -> Void) {

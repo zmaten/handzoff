@@ -73,6 +73,10 @@ case "$1 $2" in
   "api graphql")
     query=${${(M)args:#query=*}#query=}
     if [[ $query == *isOutdated* ]]; then cat $G/feedback.json; exit 0; fi
+    if [[ $query == *"search(query:"* ]]; then   # pr-list: the canned answer, or an unreachable forge
+      [[ -f $G/search.json ]] || { print -u2 "gh: could not connect"; exit 1 }
+      cat $G/search.json; exit 0
+    fi
     out=$G/.out.$$      # pr-sync asks about every repository at once
     print '{}' >$out
     print -r -- "$query" | grep -oE 'p[0-9]+: pullRequests\(headRefName:"[^"]+"' | while read -r line; do
@@ -295,6 +299,41 @@ check "a merged worktree without leftovers is removed, its branch kept" \
   '[[ ! -d $W3 ]] && git -C $HOME/src/RepoA show-ref --verify --quiet refs/heads/feat/TST-3'
 check "a merged worktree with uncommitted work is kept" '[[ -f $W3B/stray.txt ]]'
 check "the background sync leaves the status of the last action alone" '[[ "$(<$STATE/script-status.json)" == "$status_before" ]]'
+
+print "== pull request list"
+listed() { # number repository author branch [my review state]
+  jq -nc --argjson n $1 --arg r $2 --arg a $3 --arg b $4 --arg mine "${5:-}" '
+    {number: $n, url: "https://github.com/\($r)/pull/\($n)", title: "Change \($n)", state: "OPEN", isDraft: false,
+     isCrossRepository: false, baseRefName: "main", headRefName: $b, headRefOid: "abc", mergeable: "MERGEABLE",
+     reviewDecision: null, updatedAt: "2026-01-01T00:00:00Z", createdAt: "2026-01-01T00:00:00Z",
+     additions: 1, deletions: 1, changedFiles: 1, authorAssociation: "MEMBER", author: {login: $a},
+     repository: {name: ($r | split("/")[1]), nameWithOwner: $r},
+     commits: {nodes: [{commit: {committedDate: "2026-01-01T00:00:00Z", statusCheckRollup: null}}]},
+     latestReviews: {nodes: (if $mine == "" then [] else
+       [{state: $mine, submittedAt: "2026-01-01T00:00:00Z", author: {login: "me"}, commit: {oid: "old"}}] end)}}'
+}
+jq -nc --argjson own "$(listed 5 acme/RepoA me feat/tst-3-thing)" --argjson asked "$(listed 6 acme/RepoA alice fix/x)" \
+      --argjson seen "$(listed 7 acme/Other bob fix/y CHANGES_REQUESTED)" '
+  {data: {viewer: {login: "me"}, mine: {issueCount: 1, nodes: [$own]},
+          requested: {issueCount: 1, nodes: [$asked]}, reviewed: {issueCount: 1, nodes: [$seen]}}}' >$G/search.json
+status_before=$(<$STATE/script-status.json)
+$ENGINE pr-list >/dev/null 2>&1; code=$?
+check "pr-list records the user's pull requests and those to review" \
+  '[[ $code == 0 && "$(jq -c "[.login, .error, (.mine | map(.number)), (.review | map(.number))]" $STATE/pr-list.json)" == "[\"me\",\"\",[5],[6,7]]" ]]'
+check "a pull request names its ticket, whatever the case of its branch" \
+  '[[ "$(jq -r ".mine[0].ticket" $STATE/pr-list.json)" == TST-3 ]]'
+check "a review of an older commit is told apart from a request" \
+  '[[ "$(jq -c ".review | map([.requested, .reviewed, .reviewedHead])" $STATE/pr-list.json)" == "[[true,\"none\",false],[false,\"changes_requested\",false]]" ]]'
+check "one request asks for the three lists, narrowed by the filter" \
+  '[[ "$(grep -c "search(query:" $G/calls.log)" == 1 && "$(tail -1 $G/calls.log)" == *"archived:false sort:updated-desc author:@me"*"review-requested:@me"*"reviewed-by:@me -author:@me"* ]]'
+mv $G/search.json $G/search.off
+$ENGINE pr-list >/dev/null 2>&1; code=$?
+check "an unreachable forge keeps the lists and says why" \
+  '[[ $code != 0 && "$(jq -c "[.error, (.mine | length), (.review | length)]" $STATE/pr-list.json)" == "[\"gh: could not connect\",1,2]" ]]'
+check "the list refresh leaves the status of the last action alone" '[[ "$(<$STATE/script-status.json)" == "$status_before" ]]'
+mv $G/search.off $G/search.json
+$ENGINE pr-list >/dev/null 2>&1
+check "the next good refresh clears the error" '[[ "$(jq -r .error $STATE/pr-list.json)" == "" ]]'
 
 print "== missing artifact"
 print '#!/bin/zsh\nexit 0' >$BIN/opencode

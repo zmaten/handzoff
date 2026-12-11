@@ -243,6 +243,25 @@ worktree (`<repo>/.worktrees/<KEY>`, branch `feat/<KEY>` or `fix/<KEY>`), then
 publish it from the review sheet, or commit and push yourself. A bare
 `git push` in a ticket worktree only ever publishes the ticket's own branch.
 
+### Keyboard
+
+`⌃⌥H` shows the panel from anywhere with the first row selected, and hides it
+again; the app you were in gets the keyboard back. Settings → Keyboard changes
+the modifiers or turns the shortcut off.
+
+| Key | In the panel |
+|---|---|
+| `↑` `↓` | Move through the search field, the tabs and the rows (and section headers that fold) |
+| `←` `→` | On the tabs: switch tab. On a row: walk its actions; `←` of the row is the state icon's action (pause, resume, retry) |
+| `↩` or space | Run what is selected: the row's click, the action, the fold |
+| `/` or `⌘F` | Search |
+| `⌘1`–`⌘4` | Inbox, Board, PRs, Archive |
+| `⌘K` `⌘R` `⌘,` | Command palette, refresh, Settings |
+| `esc` | Clear the search, then close the panel |
+
+The last action of a ticket row, `…`, opens the row's whole menu; arrows and
+`↩` work in it as in any menu.
+
 ### Pull requests
 
 Click a row that is ready for review: the sheet shows the agent's summary, the
@@ -268,6 +287,14 @@ board while its pull request needs you, and returns to the archive afterwards.
 Opening a pull request adds it to the Jira ticket as a web link, and moves the
 ticket to `PR_JIRA_STATUS` when you set one. The title template, draft mode and
 the Jira steps are settings in `config.env`; see `engine/config.env.example`.
+
+The **PRs** tab is the wider view: every open pull request you wrote and every
+one waiting for your review, across all repositories your GitHub login can
+see, not only the ones mapped to a Jira project. Each list leads with what
+needs you. A review counts as waiting for you when it was requested, requested
+again, or when the author pushed after your last review. Click a row to open
+the pull request in the browser, or its ticket chip to find the ticket in the
+panel. Narrow the lists with `PR_LIST_FILTER`, for example `org:acme`.
 
 For tests against running services, set `TEST_STACK_UP` and `TEST_STACK_DOWN`
 in `config.env`. Handzoff starts the stack before each test run, on a port of

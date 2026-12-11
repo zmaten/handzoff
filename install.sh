@@ -128,5 +128,10 @@ osascript -e 'tell application "System Events"
   end if
 end tell' >/dev/null 2>&1 || echo "note: could not add the login item"
 
-open "$DEST/Handzoff.app"
+# `open` hands its own environment to the app, and the app to every agent it
+# starts. Launch with a clean one, as a login item would: variables of the shell
+# that ran the install must not follow the app around. A coding agent's session
+# markers did, and its host then stopped the app as one of its own processes.
+env -i HOME="$HOME" USER="${USER:-$(id -un)}" LOGNAME="${LOGNAME:-$(id -un)}" \
+  PATH="/usr/bin:/bin:/usr/sbin:/sbin" open "$DEST/Handzoff.app"
 echo "== done"

@@ -92,6 +92,10 @@ final class Store: ObservableObject {
     /// Tickets being published right now (`handzoff pr` is running).
     @Published var publishingKeys: Set<String> = []
     var syncingPullRequests = false
+    /// The user's pull requests and the ones they review (`state/pr-list.json`).
+    @Published var pullRequestList = PullRequestList()
+    var syncingPullRequestList = false
+    var lastPullRequestListSync = Date.distantPast
     /// Settled tickets the app pulled back onto the board because their pull
     /// request needs the user. They return to the archive once it no longer does.
     var reactivatedKeys: Set<String> = []
@@ -209,6 +213,7 @@ final class Store: ObservableObject {
         refreshModelNames()
         Task { await refreshJira() }
         syncPullRequests()
+        syncPullRequestList()
     }
 
     /// Applies the Settings sheet's engine values. Each one is stored as an
@@ -332,6 +337,7 @@ final class Store: ObservableObject {
             Task { @MainActor in
                 await self?.refreshJira()
                 self?.syncPullRequests()
+                self?.syncPullRequestList()
             }
             self?.refreshModelNames()
         }
@@ -351,6 +357,7 @@ final class Store: ObservableObject {
             .union(settledKeys.filter { pullRequests.status(for: $0)?.isOpen == true })
         Task.detached { [weak self] in
             let newPullRequests = PullRequestsFile.load(from: config.stateDir)
+            let newList = PullRequestList.load(from: config.stateDir)
             let newUnpublished = Self.unpublishedKeys(in: newPullRequests, visible: board, config: config)
             let loaded = AgentsFile.load(from: config.stateDir)
             let reconciledEntries = loaded.entries.map { key, entry in
@@ -477,6 +484,10 @@ final class Store: ObservableObject {
                     self.scriptStatus = newScriptStatus
                     self.mediaAttachments = newMedia
                     self.pendingActions = reconciledPending
+                }
+                if newList != self.pullRequestList, !Self.usesMadeUpData {
+                    self.pullRequestList = newList
+                    self.announceReviewRequests()
                 }
                 // every poll, not only on a change: tickets reach the board
                 // after the first snapshot of the pull requests does
