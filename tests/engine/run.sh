@@ -99,6 +99,10 @@ case "$1 $2" in
     jq -c '{data: {repository: .}}' $out ;;
   "api repos/"*"/files"*) cat $G/files.json ;;   # the diff of a pull request, as pages of files
   "api repos/"*"/reviews")
+    if [[ -z "$(flag --input)" ]]; then   # approve: the fields, no request file
+      print -r -- "$*" >$G/approved.txt
+      print '{"id":98,"html_url":"https://github.com/acme/RepoA/pull/6#pullrequestreview-98"}'; exit 0
+    fi
     cp "$(flag --input)" $G/posted.json
     print '{"id":99,"html_url":"https://github.com/acme/RepoA/pull/6#pullrequestreview-99"}' ;;
   "repo clone") git clone -q --no-checkout $HOME/remotes/${3#*/}.git $4 ;;
@@ -438,6 +442,25 @@ check "a draft review the user already has is not doubled" \
 pull_json RepoA 6 0000moved MEMBER
 check "findings about a commit the author has pushed over are not posted" \
   '[[ "$($ENGINE review-post $RV 2>&1)" == *"pushed"*"review again"* && ! -f $G/posted.json ]]'
+pull_json RepoA 6 $head6 MEMBER
+# approving: submitted at once, so only the head the user saw
+check "a dry run of an approval sends nothing" \
+  '[[ "$(DRY_RUN=1 $ENGINE approve acme/RepoA#6 $head6 2>&1)" == *"would approve acme/RepoA#6"* && ! -f $G/approved.txt ]]'
+$ENGINE approve acme/RepoA#6 ${head6:0:7} >$HOME/approve.out 2>&1; code=$?
+(( code )) && cat $HOME/approve.out
+check "an approval goes to the forge for the full head the short one names" \
+  '[[ $code == 0 && "$(<$G/approved.txt)" == "api repos/acme/RepoA/pulls/6/reviews -X POST -f event=APPROVE -f commit_id=$head6" ]]'
+rm -f $G/approved.txt
+check "an approval of a commit the author has pushed over is refused" \
+  '[[ "$($ENGINE approve acme/RepoA#6 0000000 2>&1)" == *"pushed"* && ! -f $G/approved.txt ]]'
+check "an approval needs a target and a commit" \
+  '! $ENGINE approve "../etc#1" $head6 >/dev/null 2>&1 && ! $ENGINE approve acme/RepoA#6 "HEAD;x" >/dev/null 2>&1 && [[ ! -f $G/approved.txt ]]'
+jq -c '.data.repository.pullRequest.reviews = {nodes: [{author: {login: "me"}}]}' $G/pull-6.json >$G/pull-6.tmp && mv $G/pull-6.tmp $G/pull-6.json
+check "an approval over the user's own draft review is refused" \
+  '[[ "$($ENGINE approve acme/RepoA#6 $head6 2>&1)" == *"draft review"* && ! -f $G/approved.txt ]]'
+pull_json RepoA 6 $head6 MEMBER CLOSED
+check "an approval of a closed pull request is refused" \
+  '[[ "$($ENGINE approve acme/RepoA#6 $head6 2>&1)" == *"not open"* && ! -f $G/approved.txt ]]'
 pull_json RepoA 6 $head6 MEMBER
 pull_json RepoA 7 $head6 NONE
 check "a pull request from outside the repository's team is refused" \
