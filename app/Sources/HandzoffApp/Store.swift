@@ -1227,6 +1227,12 @@ final class Store: ObservableObject {
     }
 
     func beginAction(_ mode: String, for key: String, arguments: [String]) {
+        // the engine refuses too: an agent changing files now would land
+        // unreviewed in the commit being pushed
+        guard !publishingKeys.contains(key) else {
+            lastError = "\(key) is being published — start the agent once that is done"
+            return
+        }
         pendingActions[key] = mode
         runScript(arguments, clearPendingOnFailure: key)
     }

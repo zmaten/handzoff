@@ -231,6 +231,14 @@ $ENGINE pr TST-3 >/dev/null 2>&1; code=$?
 check "a second pr pushes a follow-up commit to the same pull request" \
   '[[ $code == 0 && "$(git -C $RA log -1 --format=%s feat/TST-3)" == "Handle the edge case" && $(<$G/counter) == 2 && ! -f $W3/TST-3-commit.txt ]]'
 check "pr refuses a ticket without a worktree" '! $ENGINE pr TST-99 >/dev/null 2>&1'
+check "a finished publish leaves no marker behind" '[[ ! -e $STATE/publishing-TST-3 ]]'
+sleep 30 & publisher=$!
+print $publisher >$STATE/publishing-TST-3
+before=$(agent_pid TST-3)
+check "no agent starts while the ticket is being published" \
+  '[[ "$($ENGINE prompt TST-3 "change more" 2>&1)" == *"being published"* && "$(agent_pid TST-3)" == "$before" ]]'
+kill $publisher 2>/dev/null; wait $publisher 2>/dev/null
+# the marker stays with a dead pid, as after a publish that died: pr-fix below must still start
 
 print '[{"name":"build","bucket":"fail","link":"https://github.com/acme/RepoA/actions/runs/11/job/22"},{"name":"lint","bucket":"pass","link":""}]' >$G/checks.json
 before=$(agent_pid TST-3); $ENGINE pr-fix TST-3 >/dev/null 2>&1; code=$(wait_exit TST-3 $before)

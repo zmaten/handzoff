@@ -951,6 +951,8 @@ stack_down() { # $1=key [$2=worktree for the log]
 # $1=key $2=worktree $3=mode $4=session db $5=launch|resume|unpause, rest: `opencode run` args
 spawn_agent() {
   local key=$1 wt=$2 mode=$3 db=$4 how=$5; shift 5
+  # an agent changing files now would land unreviewed in the pushed commit
+  if publishing "$key"; then die "$key is being published — start the agent once that is done"; fi
   (
     set +e
     cd "$wt" 2>>"$wt/.agent.log" || exit 1
@@ -1436,6 +1438,16 @@ pr_commit() { # $1=key $2=worktree $3=message
   out=$(git -C "$2" commit -m "$3" 2>&1) || die "commit failed in $2: ${out:0:300}"
 }
 
+publish_marker() { print -r -- "$STATE_DIR/publishing-$1"; }
+# `handzoff pr` is committing and pushing the ticket right now.
+publishing() { # $1=key
+  local marker pid
+  marker=$(publish_marker "$1")
+  [[ -f "$marker" ]] || return 1
+  pid=$(<"$marker")
+  [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null
+}
+
 agent_running() { # $1=key
   local pid
   pid=$(agent_field "$1" pid)
@@ -1581,6 +1593,9 @@ cmd_pr() { # $1=key [$2=title]
   wts=($(ticket_worktrees "$key"))
   (( ${#wts} )) || die "no worktree for $key — there is nothing to publish"
   agent_running "$key" && die "an agent is still working on $key — pause it or wait before publishing"
+  # no agent may start while the worktrees are committed and pushed
+  # (spawn_agent checks this); a publish that dies leaves a stale pid behind
+  dry || print -r -- $$ >"$(publish_marker "$key")"
   [[ -n "${title//[[:space:]]/}" ]] || title=$(pr_title "$key")
   primary=$wts[1]
   body=$(mktemp -t handzoff-pr) || die "could not create a temporary file"
@@ -1651,6 +1666,7 @@ cmd_pr() { # $1=key [$2=title]
     jira_link_pr "$key" "${out#*$'\t'}" "$title"
   done
   if (( ${#created} )); then jira_move "$key"; fi
+  dry || rm -f "$(publish_marker "$key")"
   return 0
 }
 
