@@ -87,6 +87,9 @@ public struct Config: Sendable {
     public var testPrompt = ""
     /// New pull requests open as drafts (`PR_DRAFT`, on unless set to 0).
     public var pullRequestDraft = true
+    /// The agent drafts pull request titles and descriptions (`PR_TEXT`, on
+    /// unless set to ticket).
+    public var pullRequestTextByAgent = true
     /// Agents may review pull requests of authors outside the repository's
     /// team (`REVIEW_ANY_AUTHOR=1`); off unless asked for.
     public var reviewAnyAuthor = false
@@ -173,6 +176,7 @@ public struct Config: Sendable {
         c.testPrompt = effective(.testPrompt)
         for setting in EngineOverride.allCases { c.engine[setting] = effective(setting) }
         c.pullRequestDraft = effective(.prDraft) != "0"
+        c.pullRequestTextByAgent = effective(.prText) != "ticket"
         c.reviewAnyAuthor = effective(.reviewAnyAuthor) == "1"
         c.fileValues = base
         return c

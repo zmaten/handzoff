@@ -309,6 +309,21 @@ struct SummarySheetView: View {
                 Text("Commits the changes above, pushes the ticket branch and opens the pull request.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                if store.lacksPullRequestText(ticket.key) {
+                    HStack(spacing: 6) {
+                        Text("No draft from the agent: the ticket title and the summary are used.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Button("Draft with the agent") {
+                            store.draftPullRequestText(ticket)
+                            dismiss()
+                        }
+                        .buttonStyle(.link)
+                        .controlSize(.small)
+                        .disabled(agentBusy)
+                        .help("The agent writes the pull request's title and description. It changes no code.")
+                    }
+                }
             } else if listed.isEmpty {
                 Text(agentBusy ? "An agent is working on this ticket."
                                : "Nothing to publish yet: no finished changes in the worktrees.")

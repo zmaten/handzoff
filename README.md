@@ -234,8 +234,10 @@ needs Docker or credentials. See the comments in `engine/config.env.example`.
 Click a row that is ready for review: the sheet shows the agent's summary, the
 changed files and a title you can edit. **Open draft pull request** commits the
 changes, pushes the ticket branch and opens one pull request per changed
-repository. Its description is one the agent wrote for reviewers while
-implementing, or the summary when there is none. It also adds the pull
+repository. The agent drafts its title and description for reviewers while
+implementing; for a ticket implemented without them, **Draft with the agent**
+writes them, and until then the ticket title and the summary are used. It
+also adds the pull
 request to the Jira ticket as a link, and moves the ticket to
 `PR_JIRA_STATUS` when you set one. You can also review the worktree and commit
 and push yourself; a bare `git push` in a ticket worktree publishes only the
@@ -422,7 +424,7 @@ The settings you are most likely to need:
 | `MAX_PARALLEL` | `3` | Agents `handzoff run` keeps going at once |
 | `SANDBOX_WRITE_DIRS` | — | Extra directories agents may write, such as toolchain caches (Settings → Agents → Sandbox) |
 | `PR_DRAFT` | `1` | `0` opens pull requests ready for review |
-| `PR_BODY` | `agent` | `summary` always uses the implementation summary as the description |
+| `PR_TEXT` | `agent` | `ticket` always uses the Jira title and the implementation summary (Settings → Pull Requests → Title and description) |
 | `PR_JIRA_STATUS` | — | Jira status a ticket moves to when its pull request opens |
 
 ## What agents can touch

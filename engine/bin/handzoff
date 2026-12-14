@@ -65,6 +65,7 @@ Pull requests
   pr KEY [TITLE]        commit the open work, push the ticket branch, open a draft pull request
   pr-title KEY          print the title `pr` would use
   pr-body KEY           print the description `pr` would use
+  pr-draft KEY          have the agent draft the pull request's title and description
   pr-sync [KEY]         refresh state/prs.json (checks, reviews, merges) from GitHub
   pr-fix KEY            hand the failing checks of the pull request to the agent
   pr-review KEY         hand the unresolved review comments to the agent
@@ -173,7 +174,7 @@ touch "$PROCESSED"
 for _var in MAX_PARALLEL POLL_INTERVAL JQL UI_JQL AGENT_PROMPT ANALYZE_PROMPT TEST_PROMPT \
     BASE_BRANCH SANDBOX_WRITE_DIRS AGENT_READ_DIRS \
     TEST_STACK_UP TEST_STACK_DOWN TEST_STACK_PORT_FIRST TEST_STACK_PORT_LAST \
-    PR_TITLE PR_BODY PR_DRAFT PR_JIRA_LINK PR_JIRA_STATUS PR_CLEANUP_MERGED PR_FIX_PROMPT PR_REVIEW_PROMPT \
+    PR_TITLE PR_TEXT PR_DRAFT PR_JIRA_LINK PR_JIRA_STATUS PR_CLEANUP_MERGED PR_FIX_PROMPT PR_REVIEW_PROMPT \
     PR_LIST_FILTER REVIEW_PROMPT REVIEW_ANY_AUTHOR; do
   if _value=$(_override "$_var"); then export "$_var"="$_value"; fi
 done
@@ -1159,13 +1160,10 @@ launch_agent() { # $1=key $2=primary repo $3=mode $4=prompt override
     esac
     prompt=${template//\$KEY/$key}
   fi
-  # `handzoff pr` titles the pull request with this line (see pr_title)
-  if [[ "$mode" == "implement" && -z "$prompt_override" ]]; then
-    prompt+=$'\n\nWhen the implementation is done, also write '"$key"$'-pr-title.txt in the repository root: one line that would make a good pull request title for the change (imperative mood, at most 70 characters, no ticket key, no type prefix, no trailing period), in the language the commit history of the repository uses.'
-    # ... and describes it with this file (see pr_body)
-    if [[ "${PR_BODY:-agent}" != "summary" ]]; then
-      prompt+=$'\n\nAlso write '"$key"$'-pr-body.md in the repository root: the pull request description, written for a reviewer who has not seen the ticket. Say why the change is needed, what it changes and how to verify it, in a few short paragraphs or bullets. Leave out your working notes, the ticket key and links, and a list of every file touched. Write it in the language the commit history of the repository uses.'
-    fi
+  # `handzoff pr` titles and describes the pull request with what the agent
+  # writes here (see pr_title, pr_body)
+  if [[ "$mode" == "implement" && -z "$prompt_override" ]] && pr_text_by_agent; then
+    prompt+=$'\n\nWhen the implementation is done, also do this. '"$(pr_text_prompt "$key")"
   fi
   # neutral multi-repo facts — no encouragement either way
   local wtlist=""
@@ -1497,16 +1495,25 @@ ticket_title() { # $1=key
   head -1 "$file" | sed -E 's/^#+ *//; s/^\[[^]]*\]\([^)]*\):? *//'
 }
 
+# Whether the agent drafts the pull request's title and description
+# (PR_TEXT=agent, the default) or they come from the ticket title and the
+# implementation summary (PR_TEXT=ticket).
+pr_text_by_agent() { [[ "${PR_TEXT:-agent}" != "ticket" ]]; }
+# What the agent is asked to write for the pull request.
+pr_text_prompt() { # $1=key
+  print -r -- "Write $1-pr-title.txt in the repository root: one line that would make a good pull request title for the change (imperative mood, at most 70 characters, no ticket key, no type prefix, no trailing period). Write $1-pr-body.md in the repository root: the pull request description, written for a reviewer who has not seen the ticket. Say why the change is needed, what it changes and how to verify it, in a few short paragraphs or bullets. Leave out your working notes, the ticket key and links, and a list of every file touched. Write both in the language the commit history of the repository uses."
+}
+
 # Title of a ticket's pull requests and of its first commit: PR_TITLE with
-# $TYPE (the branch prefix, feat or fix), $KEY and $TITLE filled in. $TITLE is
-# the line the implementing agent left in KEY-pr-title.txt, else the Jira title.
+# $TYPE (feat or fix), $KEY and $TITLE filled in. $TITLE is the line the
+# implementing agent left in KEY-pr-title.txt (PR_TEXT=agent), else the Jira
+# title.
 pr_title() { # $1=key
   local key=$1 title="" file template=${PR_TITLE:-'$TYPE: $KEY $TITLE'}
-  for file in $(ticket_worktrees "$key" | sed "s|\$|/$key-pr-title.txt|") "$CONTEXT_DIR/$key-pr-title.txt"; do
-    [[ -s "$file" ]] || continue
-    title=$(head -1 "$file")
-    break
-  done
+  if pr_text_by_agent; then
+    file=$(newest_artifact "$key" pr-title.txt)
+    if [[ -n "$file" && -s "$file" ]]; then title=$(head -1 "$file"); fi
+  fi
   [[ -n "${title//[[:space:]]/}" ]] || title=$(ticket_title "$key")
   template=${template//\$TYPE/$(branch_prefix "$key")}
   template=${template//\$KEY/$key}
@@ -1516,12 +1523,12 @@ pr_title() { # $1=key
 
 # Description of a ticket's pull requests: the Jira link, then the text the
 # implementing agent wrote for reviewers (KEY-pr-body.md) or, with
-# PR_BODY=summary or when it wrote none, the implementation summary without its
+# PR_TEXT=ticket or when it wrote none, the implementation summary without its
 # model stamp (that line is for the local copy, not for reviewers), and the
 # verdict of a test run when that was the last thing run.
 pr_body() { # $1=key
   local key=$1 text="" verdict
-  if [[ "${PR_BODY:-agent}" != "summary" ]]; then text=$(newest_artifact "$key" pr-body.md); fi
+  if pr_text_by_agent; then text=$(newest_artifact "$key" pr-body.md); fi
   [[ -n "$text" && -s "$text" ]] || text=$(newest_artifact "$key" summary.md)
   if [[ "${JIRA_SITE:-}" == http*://?* ]]; then
     print -r -- "Jira: [$key](${JIRA_SITE%/}/browse/$key)"$'\n'
@@ -1544,6 +1551,15 @@ newest_artifact() { # $1=key $2=suffix, e.g. summary.md
   done
   if [[ -f "$best" ]]; then print -r -- "$best"; fi
   return 0
+}
+# Starts an agent that only drafts the pull request's title and description,
+# for a ticket implemented without them.
+cmd_pr_draft() { # $1=key
+  local key=$1
+  pr_text_by_agent || die "PR_TEXT=ticket: pull requests use the ticket title and the summary"
+  ticket_worktree "$key" >/dev/null 2>&1 || die "no worktree for $key: implement it first"
+  mark_processed "$key"
+  cmd_start "$key" prompt "Do not change any code. Read $key-summary.md and compare the ticket worktrees with the base branch to see the change. $(pr_text_prompt "$key")"
 }
 
 # Uncommitted work in a worktree, handzoff's own files aside (porcelain lines).
@@ -2354,6 +2370,9 @@ cmd_pr() { # $1=key [$2=title]
       info "updated $url"
       continue
     fi
+    if pr_text_by_agent && [[ -z "$(newest_artifact "$key" pr-body.md)" ]]; then
+      info "no description from the agent for $key, using the summary (handzoff pr-draft $key writes one)"
+    fi
     pr_body "$key" >"$body"
     url=$(forge_pr_create "$wt" "$branch" "$base_branch" "$title" "$body") || true
     [[ -n "$url" ]] || { rm -f "$body"; die "pushed $branch, but the pull request could not be opened (${repo:t}); see: gh auth status"; }
@@ -2737,6 +2756,11 @@ Continue working on ticket $key from where you left off. Do not ask again unless
   pr-body)
     require_key pr-body "${2:-}"
     pr_body "$2"
+    ;;
+  pr-draft)
+    require_key pr-draft "${2:-}"
+    refuse_analysis "$2"
+    cmd_pr_draft "$2"
     ;;
   pr-sync)
     [[ -z "${2:-}" ]] || require_key pr-sync "$2"
