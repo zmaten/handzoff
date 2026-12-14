@@ -174,7 +174,7 @@ touch "$PROCESSED"
 for _var in MAX_PARALLEL POLL_INTERVAL JQL UI_JQL AGENT_PROMPT ANALYZE_PROMPT TEST_PROMPT \
     BASE_BRANCH SANDBOX_WRITE_DIRS AGENT_READ_DIRS \
     TEST_STACK_UP TEST_STACK_DOWN TEST_STACK_PORT_FIRST TEST_STACK_PORT_LAST \
-    PR_TITLE PR_TEXT PR_DRAFT PR_JIRA_LINK PR_JIRA_STATUS PR_CLEANUP_MERGED PR_FIX_PROMPT PR_REVIEW_PROMPT \
+    PR_TITLE PR_TEXT PR_TEXT_SKILL PR_DRAFT PR_JIRA_LINK PR_JIRA_STATUS PR_CLEANUP_MERGED PR_FIX_PROMPT PR_REVIEW_PROMPT \
     PR_LIST_FILTER REVIEW_PROMPT REVIEW_ANY_AUTHOR; do
   if _value=$(_override "$_var"); then export "$_var"="$_value"; fi
 done
@@ -861,6 +861,8 @@ read_roots() { # $1=key
   local d r
   roots=("$WORKSPACE_ROOT")
   for d in ${(s:,:)${AGENT_READ_DIRS:-}}; do roots+=("${${d// /}/#\~/$HOME}"); done
+  # the pull request writing guide, wherever it lives
+  if pr_text_by_agent && d=$(pr_text_skill 2>/dev/null); then roots+=("${d:h}"); fi
   for r in $(repos_for "$1"); do
     # a repo under a root is already covered by it
     for d in $roots; do [[ "$r" == "$d"/* ]] && continue 2; done
@@ -1142,7 +1144,11 @@ launch_agent() { # $1=key $2=primary repo $3=mode $4=prompt override
 
   # ticket context lives only in the primary worktree
   copy_context "$key" "$wt"
-  [[ -f "$wt/opencode.json" ]] || write_opencode_config "$wt" "$key" $wts
+  # rewritten on every launch, like the sandbox profile: the read roots follow
+  # the settings (PR_TEXT_SKILL). A repository's own opencode.json is kept.
+  if [[ ! -f "$wt/opencode.json" ]] || ! git -C "$wt" ls-files --error-unmatch opencode.json >/dev/null 2>&1; then
+    write_opencode_config "$wt" "$key" $wts
+  fi
   # rewritten on every launch: the set of worktrees can grow after analysis
   write_sandbox_profile "$wt" $wts
 
@@ -1499,9 +1505,28 @@ ticket_title() { # $1=key
 # (PR_TEXT=agent, the default) or they come from the ticket title and the
 # implementation summary (PR_TEXT=ticket).
 pr_text_by_agent() { [[ "${PR_TEXT:-agent}" != "ticket" ]]; }
-# What the agent is asked to write for the pull request.
+# What the agent is asked to write for the pull request. PR_TEXT_SKILL names
+# a writing guide (a skill's SKILL.md, or its folder) that replaces the
+# built-in rules; the agent follows only its writing parts, since handzoff
+# publishes.
 pr_text_prompt() { # $1=key
-  print -r -- "Write $1-pr-title.txt in the repository root: one line that would make a good pull request title for the change (imperative mood, at most 70 characters, no ticket key, no type prefix, no trailing period). Write $1-pr-body.md in the repository root: the pull request description, written for a reviewer who has not seen the ticket. Say why the change is needed, what it changes and how to verify it, in a few short paragraphs or bullets. Leave out your working notes, the ticket key and links, and a list of every file touched. Write both in the language the commit history of the repository uses."
+  local key=$1 skill
+  local files="Write $key-pr-title.txt in the repository root: one line, the title without the type prefix and the ticket key (handzoff adds them), no trailing period. Write $key-pr-body.md in the repository root: the pull request description."
+  if skill=$(pr_text_skill); then
+    print -r -- "$files Write both as the guide in $skill says: read it first and follow its rules for the title and the description. Skip its steps that push, commit, or create or edit a pull request: handzoff publishes, and you only write the two files. Leave out the Jira link: handzoff adds it."
+  else
+    print -r -- "$files The title: imperative mood, at most 70 characters. The description: written for a reviewer who has not seen the ticket. Say why the change is needed, what it changes and how to verify it, in a few short paragraphs or bullets. Leave out your working notes, the ticket key and links, and a list of every file touched. Write both in the language the commit history of the repository uses."
+  fi
+}
+# The writing guide PR_TEXT_SKILL names, as a readable file; fails when unset.
+pr_text_skill() {
+  local path=${PR_TEXT_SKILL:-}
+  [[ -n "$path" ]] || return 1
+  path=${path/#\~/$HOME}
+  [[ -d "$path" ]] && path=$path/SKILL.md
+  if [[ -r "$path" && -f "$path" ]]; then print -r -- "$path"; return 0; fi
+  print -r -- "handzoff: PR_TEXT_SKILL: no readable guide at $path, using the built-in rules" >&2
+  return 1
 }
 
 # Title of a ticket's pull requests and of its first commit: PR_TITLE with

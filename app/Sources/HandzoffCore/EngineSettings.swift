@@ -21,6 +21,7 @@ public enum EngineOverride: String, CaseIterable, Sendable {
     case testStackPortLast = "TEST_STACK_PORT_LAST"
     case prTitle = "PR_TITLE"
     case prText = "PR_TEXT"
+    case prTextSkill = "PR_TEXT_SKILL"
     case prDraft = "PR_DRAFT"
     case prJiraLink = "PR_JIRA_LINK"
     case prJiraStatus = "PR_JIRA_STATUS"

@@ -330,7 +330,7 @@ DONE:
   reviews and merges into `state/prs.json` (rows: in review / blocked / needs
   you; merged settles the ticket and removes clean worktrees); `pr-fix` and
   `pr-review` hand failing checks and review threads to the agent. Click-only:
-  agents never push. Settings: `PR_TITLE`, `PR_TEXT` (agent-drafted `KEY-pr-title.txt` + `KEY-pr-body.md`, `pr-draft KEY` for tickets without them; `ticket`: Jira title + summary), `PR_DRAFT`, `PR_JIRA_LINK`,
+  agents never push. Settings: `PR_TITLE`, `PR_TEXT` (agent-drafted `KEY-pr-title.txt` + `KEY-pr-body.md`, `pr-draft KEY` for tickets without them; `ticket`: Jira title + summary; `PR_TEXT_SKILL` names a writing guide the agent follows, its folder added to the read roots), `PR_DRAFT`, `PR_JIRA_LINK`,
   `PR_JIRA_STATUS`, `PR_CLEANUP_MERGED`, `PR_FIX_PROMPT`, `PR_REVIEW_PROMPT`
   (Settings → Pull Requests).
 

@@ -714,12 +714,14 @@ private struct PullRequestsPane: View {
                 Text("Drafted by the agent").tag("agent")
                 Text("Ticket title and summary").tag("ticket")
             }
+            TextField("Writing guide", text: model.text(.prTextSkill), prompt: Text("Built-in rules"))
+                .disabled(model.text(.prText).wrappedValue == "ticket")
             Toggle("Open as draft", isOn: model.flag(.prDraft))
             Toggle("Remove clean worktrees after merge", isOn: model.flag(.prCleanupMerged))
         } header: {
             Text("Opening pull requests")
         } footer: {
-            Hint("$TYPE is feat or fix, $TITLE the agent's drafted title, or the ticket's. A ticket implemented without a draft uses the ticket title and the summary until Draft with the agent writes one. Needs the GitHub CLI, signed in. Agents never push: only Open pull request does.")
+            Hint("$TYPE is feat or fix, $TITLE the agent's drafted title, or the ticket's. A ticket implemented without a draft uses the ticket title and the summary until Draft with the agent writes one. Writing guide: a skill's SKILL.md or its folder, whose rules the agent follows for both. Needs the GitHub CLI, signed in. Agents never push: only Open pull request does.")
         }
 
         Section {

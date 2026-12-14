@@ -56,6 +56,7 @@ case $prompt in
               [[ $prompt == *"$key-pr-body.md"* ]] && print "Why and how to verify" >$key-pr-body.md
               [[ -d $HOME/src/RepoB/.worktrees/$key ]] && print change >$HOME/src/RepoB/.worktrees/$key/other.txt ;;
   "Do not change any code."*)
+              print -r -- "$prompt" >$HOME/draft-prompt.txt
               [[ $prompt == *"$key-pr-title.txt"* ]] && print "Add the feature" >$key-pr-title.txt
               [[ $prompt == *"$key-pr-body.md"* ]] && print "Why and how to verify" >$key-pr-body.md ;;
   Checks*|Reviewers*) print -r -- "$prompt" >$HOME/followup-prompt.txt ;;
@@ -290,6 +291,13 @@ rm -f {$W3,$W3B,$CTX}/TST-3-pr-{body.md,title.txt}
 check "without the agent's text the summary is used" '[[ "$($ENGINE pr-body TST-3 2>/dev/null)" == *summary* ]]'
 check "pr-draft is refused with PR_TEXT=ticket" '! PR_TEXT=ticket $ENGINE pr-draft TST-3 >/dev/null 2>&1'
 before=$(agent_pid TST-3); $ENGINE pr-draft TST-3 >/dev/null 2>&1; code=$(wait_exit TST-3 $before)
+mkdir -p $HOME/skills/pr-text; print "# guide" >$HOME/skills/pr-text/SKILL.md
+rm -f {$W3,$W3B,$CTX}/TST-3-pr-{body.md,title.txt}
+before=$(agent_pid TST-3); PR_TEXT_SKILL='~/skills/pr-text' $ENGINE pr-draft TST-3 >/dev/null 2>&1; code=$(wait_exit TST-3 $before)
+check "PR_TEXT_SKILL points the agent at the guide, and lets it read the guide's folder" \
+  '[[ $code == 0 && "$(<$HOME/draft-prompt.txt)" == *"guide in $HOME/skills/pr-text/SKILL.md"*"Skip its steps that push"* ]] && grep -qF "$HOME/skills/pr-text" $W3/opencode.json'
+before=$(agent_pid TST-3); PR_TEXT_SKILL=/nowhere $ENGINE pr-draft TST-3 >/dev/null 2>&1; code=$(wait_exit TST-3 $before)
+check "a missing guide falls back to the built-in rules" '[[ $code == 0 && "$(<$HOME/draft-prompt.txt)" == *"imperative mood"* ]]'
 check "pr-draft has the agent write the title and the description, and nothing else" \
   '[[ $code == 0 && "$($ENGINE pr-title TST-3 2>/dev/null)" == *"Add the feature" && "$($ENGINE pr-body TST-3 2>/dev/null)" == *"Why and how to verify"* \
       && $(jq -r ".[\"TST-3\"].mode" $STATE/agents.json) == prompt ]]'

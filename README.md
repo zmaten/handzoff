@@ -236,8 +236,10 @@ changed files and a title you can edit. **Open draft pull request** commits the
 changes, pushes the ticket branch and opens one pull request per changed
 repository. The agent drafts its title and description for reviewers while
 implementing; for a ticket implemented without them, **Draft with the agent**
-writes them, and until then the ticket title and the summary are used. It
-also adds the pull
+writes them, and until then the ticket title and the summary are used;
+`PR_TEXT_SKILL` (Settings → Pull Requests → Writing guide) points the agent at
+a skill of your own (a `SKILL.md` or its folder) to write them by. It also
+adds the pull
 request to the Jira ticket as a link, and moves the ticket to
 `PR_JIRA_STATUS` when you set one. You can also review the worktree and commit
 and push yourself; a bare `git push` in a ticket worktree publishes only the
