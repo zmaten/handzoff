@@ -155,6 +155,7 @@ run_phase() { # $1=phase $2=key
 
 print "== cli"
 check "help works without a config" '$ENGINE help >/dev/null 2>&1'
+check "no command prints the help instead of running" '[[ "$($ENGINE 2>/dev/null)" == *"Usage: handzoff"* ]]'
 
 # demo: a copy of the app's binary on scratch paths, with nothing behind its
 # buttons. The stub app writes down the environment it was started with.
@@ -224,6 +225,9 @@ print "== test"
 code=$(run_phase test TST-1)
 check "test exits 0" '[[ $code == 0 ]]'
 check "PASS verdict recorded" '[[ $(jq -r ".[\"TST-1\"].testResult" $STATE/agents.json) == pass ]]'
+out=$(DRY_RUN=1 $ENGINE pause TST-1 2>&1)
+check "DRY_RUN pause only says what it would do" \
+  '[[ $out == *"would pause TST-1"* && $(jq -r ".[\"TST-1\"].paused // false" $STATE/agents.json) == false ]]'
 
 print "== test stack"
 cat >>$HOME/.config/handzoff/config.env <<'CFG'
@@ -505,6 +509,10 @@ print '#!/bin/zsh\nexit 0' >$BIN/opencode
 code=$(run_phase implement TST-2)
 check "a run without its artifact is a failure" '[[ $code == 1 ]]'
 check "failure names the phase" '[[ $(jq -r ".[\"TST-2\"].errorPhase" $STATE/agents.json) == implementation ]]'
+mkdir -p $CTX/TST-9
+out=$(DRY_RUN=1 $ENGINE retry TST-2 2>&1)
+check "retry starts only its own ticket" '[[ $out == *TST-2* && $out != *TST-9* ]]'
+rmdir $CTX/TST-9
 code=$(run_phase review $RV)
 check "a review without findings is a failure, and its old findings are gone" \
   '[[ $code == 1 && $(jq -r ".[\"$RV\"].errorPhase" $STATE/agents.json) == review && $(jq -r ".[\"$RV\"].findings" $STATE/reviews.json) == null ]]'
