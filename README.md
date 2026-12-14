@@ -16,7 +16,7 @@ stopped on. When the change is good, one click opens a draft pull request,
 and Handzoff follows its checks and reviews until it merges.
 
 It also helps with other people's pull requests: an agent can review one for
-you first, and its findings go to GitHub as a draft review only you see.
+you first, and post its findings to GitHub as a draft review only you see.
 
 <p align="center">
   <img src="docs/screenshots/demo.gif" alt="One ticket from new to merged: analyzed, implemented, a question answered, tested, published as a draft pull request, approved and merged, while two other tickets run beside it" width="600">
@@ -38,9 +38,10 @@ and writes nothing of yours.
 
 ## Why it is safe to leave running
 
-- **Nothing starts on its own.** Agents start when you click, or when you run
-  `handzoff run` or `handzoff watch` yourself.
-- **Agents write only inside their ticket.** Each one runs in the macOS
+- **Nothing starts on its own.** The app starts an agent only when you click.
+  The CLI starts agents in bulk only when you ask it to
+  ([`run`](#command-line)).
+- **Agents write only where the sandbox allows.** Each one runs in the macOS
   sandbox: it can read your code, but it can write only to the ticket's
   worktrees, temp and cache directories, and `~/Library`
   ([details](#what-agents-can-touch)).
@@ -86,7 +87,7 @@ Optional extras:
 | Tool | For |
 |---|---|
 | [GitHub CLI](https://cli.github.com) (`brew install gh`, then `gh auth login`) | Pull requests, the PRs tab, agent reviews |
-| `pandoc` | **Copy analysis for Jira** with its formatting |
+| `pandoc` | **Copy analysis for Jira**: without it the menu item copies nothing |
 
 ### With Homebrew
 
@@ -101,9 +102,9 @@ handzoff-setup    # the installer above, with the app already built
 
 ## First run
 
-1. **Jira login.** In `~/.config/handzoff/credentials.env`, set
-   `JIRA_DOMAIN` (`your-company.atlassian.net`), `JIRA_EMAIL` and
-   `JIRA_API_TOKEN`.
+1. **Jira login.** In Settings → Accounts (`⌘,` in the panel), or in
+   `~/.config/handzoff/credentials.env`, set your Jira domain
+   (`your-company.atlassian.net`), email and API token.
 2. **Your repositories.** In `~/.config/handzoff/config.env`, set the folder
    your repos live in and which repos belong to which Jira project:
 
@@ -112,8 +113,8 @@ handzoff-setup    # the installer above, with the app already built
    REPO_MAP[PROJ]="backend,frontend"   # PROJ-123 → ~/src/backend (primary), ~/src/frontend
    ```
 
-   Add as many projects as you like. The Settings sheet in the app edits the
-   same values.
+   Add as many projects as you like. Settings → Repositories edits the same
+   values.
 3. **Ignore the worktrees.** Add `.worktrees/` to the `.gitignore` of each
    mapped repo. Ticket worktrees live in `<repo>/.worktrees/<KEY>`.
 4. **Check the setup:**
@@ -160,14 +161,15 @@ Click the hands in the menu bar, or press `⌃⌥H` from anywhere.
 
 | Tab | What it lists |
 |---|---|
-| **Inbox** | Only what waits on you: a question, a change to review, a failed or inconclusive run, a paused agent, a pull request that needs you |
+| **Inbox** | Only what waits on you: a question, an analysis or a change to review, a failed or inconclusive run, a paused agent, a pull request that is blocked or needs you |
 | **Board** | Every ticket of your board sections, grouped by what its agent is doing |
-| **PRs** | Open pull requests waiting for your review, and your own, across every repository your GitHub login can see |
+| **PRs** | Open pull requests waiting for your review or already reviewed by you, and your own, across every repository your GitHub login can see |
 | **Archive** | Settled tickets: done in Jira, merged, or settled by you |
 
 The board's sections are JQL queries you edit in Settings; a ticket can show
-up in more than one. The search field filters the panel; the magnifier with
-a plus beside it searches Jira, so you can add any ticket to the board.
+up in more than one. The search field filters the panel; press Return, or
+the magnifier with a plus that appears as you type, to search Jira and add
+any ticket to the board.
 
 The menu bar icon shows how things stand without opening the panel:
 
@@ -177,7 +179,8 @@ The menu bar icon shows how things stand without opening the panel:
 
 ## Working a ticket
 
-Hover a row for its buttons; `…` opens the full menu.
+Hover a row for its buttons. Right-click it for every action; `…` holds the
+less frequent ones.
 
 | Step | What the agent does | What it leaves |
 |---|---|---|
@@ -199,10 +202,11 @@ resumes.
 **Copy analysis for Jira** puts it on the clipboard, formatted for a Jira
 comment.
 
-**The rest of the row.** The state icon's button pauses, resumes or retries.
-The `…` menu opens the analysis, summary, test report or agent log; opens the
+**The rest of the row.** The state icon's button pauses, resumes, retries,
+or starts the next step. The `…` menu opens the analysis, summary, test report or agent log; opens the
 worktree in VS Code, Finder, OpenCode or T3 Code; continues the agent's
-session in a terminal or shows its transcript; and has the housekeeping:
+session in a terminal or shows its transcript; and has the housekeeping
+(the last two under **Maintenance**):
 
 | Action | Effect |
 |---|---|
@@ -214,8 +218,8 @@ session in a terminal or shows its transcript; and has the housekeeping:
 A ticket also settles by itself when its Jira status is done, or is one of
 the statuses you list under Settings → Board.
 
-**Tests against running services.** Set `TEST_STACK_UP` and `TEST_STACK_DOWN`
-in `config.env`, and Handzoff starts the stack before each test run, on a
+**Tests against running services.** Set the stack's up and down commands in
+Settings → Testing (`TEST_STACK_UP`, `TEST_STACK_DOWN`), and Handzoff starts the stack before each test run, on a
 port of its own per ticket, tells the agent where it is, and takes it down
 afterwards. The stack commands run outside the sandbox, so the agent never
 needs Docker or credentials. See the comments in `engine/config.env.example`.
@@ -225,7 +229,8 @@ needs Docker or credentials. See the comments in `engine/config.env.example`.
 Click a row that is ready for review: the sheet shows the agent's summary, the
 changed files and a title you can edit. **Open draft pull request** commits the
 changes, pushes the ticket branch and opens one pull request per changed
-repository, with the summary as its description. It also adds the pull
+repository. Its description is one the agent wrote for reviewers while
+implementing, or the summary when there is none. It also adds the pull
 request to the Jira ticket as a link, and moves the ticket to
 `PR_JIRA_STATUS` when you set one. You can also review the worktree and commit
 and push yourself; a bare `git push` in a ticket worktree publishes only the
@@ -238,7 +243,8 @@ Handzoff then follows the pull request:
 | In review | Checks are running, or reviewers have not answered | Nothing; it stays out of the Inbox |
 | In review, "waiting for another look" | You pushed or replied after the feedback | Nothing; the reviewer is next |
 | Pull request blocked | Checks fail, or the branch conflicts | **Fix failing checks** hands the failing logs to the agent |
-| Pull request needs you | Changes requested, open comments, or approved and ready to merge | **Address review comments** hands the open threads to the agent |
+| Pull request needs you | Changes requested, or open comments | **Address review comments** hands the open threads to the agent |
+| Pull request needs you, "ready to merge" | Approved, checks pass | Merge it on GitHub |
 | Changes ready | The agent changed the worktree after the pull request opened | Review, then **Push changes to the pull request** |
 
 The agent's follow-up changes stay in the worktree until you push them from
@@ -247,9 +253,8 @@ too. When every pull request of a ticket has merged, the ticket settles, and
 worktrees that hold nothing else are removed (branches stay). A settled
 ticket comes back to the board while its pull request needs you.
 
-The title template, draft mode (`PR_DRAFT=0` opens pull requests ready for
-review) and the Jira steps are settings in `config.env`; see
-`engine/config.env.example`.
+The title and description, draft mode (off opens pull requests ready for
+review) and the Jira steps are in Settings → Pull Requests.
 
 ## Reviewing other people's pull requests
 
@@ -293,13 +298,13 @@ you have the repository cloned, otherwise in a clone under
 `~/.local/share/handzoff/repos`. The review is removed once the pull request
 closes; **Discard** removes it sooner. An agent reads and may run what a pull
 request contains, so in a public repository pull requests by authors outside
-the repository's team are refused; `REVIEW_ANY_AUTHOR=1` in `config.env`
-lifts that.
+the repository's team are refused; Settings → Pull Requests can lift that
+(`REVIEW_ANY_AUTHOR`).
 
 ## Notifications
 
-macOS asks once for permission. Each notification opens the right place when
-clicked, and some carry buttons:
+macOS asks once for permission. Clicking a notification opens the right
+place (a new ticket's acts only through its button):
 
 | When | Buttons |
 |---|---|
@@ -310,13 +315,23 @@ clicked, and some carry buttons:
 | New feedback on a pull request of yours | **Open** |
 | An agent review is done | **Show review**, **Open PR** |
 
-The two pull request notifications also cover what happened while the app
-was not running.
+The pull request notifications also cover what happened while the app was
+not running. Settings → Notifications turns each kind on or off.
 
 ## Keyboard
 
-`⌃⌥H` shows the panel from anywhere with the first row selected; press it
-again to hide it. Settings → Keyboard changes the shortcut or turns it off.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/keys/control-option-h-dark.svg">
+    <img src="docs/keys/control-option-h-light.svg" alt="Control + Option + H" width="300">
+  </picture>
+</p>
+
+`⌃⌥H` (Control + Option + H) shows the panel from anywhere with the first row
+selected; press it again to hide it. Settings → Keyboard changes the shortcut
+or turns it off. The shortcut opens the panel in the middle of the screen with
+the pointer, a click on the menu bar icon opens it under the icon; Settings →
+General → Panel position pins it to either place.
 
 | Key | In the panel |
 |---|---|
@@ -341,8 +356,10 @@ cd raycast && npm ci && npx ray develop
 
 ## Command line
 
-The engine is the `handzoff` CLI (alias `hz`); the app calls it for
-everything. `handzoff help` lists every command.
+The engine is the `handzoff` CLI (alias `hz`). The app starts every agent,
+pull request and review through it; it reads Jira itself for the board and
+the search, and keeps settle, snooze and the board sections to itself.
+`handzoff help` lists the commands.
 
 | Group | Commands |
 |---|---|
@@ -354,33 +371,41 @@ everything. `handzoff help` lists every command.
 | Reviews | `review OWNER/REPO#N`, `review-post KEY [all\|none\|0,2,5] [no-summary]`, `approve OWNER/REPO#N SHA` |
 | Worktrees | `rm-worktrees KEY`, `stack-down KEY`, `archive KEY`, `unarchive KEY`, `dedupe-all` |
 
-**Run without the app.** `handzoff run` fetches your assigned tickets (the
-`JQL` in `config.env`) and starts an agent for each new one, up to
-`MAX_PARALLEL` at once. `handzoff watch` repeats that every `POLL_INTERVAL`
-seconds. `DRY_RUN=1` in front of any command prints what it would do and
-changes nothing.
+**Run without the app.** `handzoff run` downloads every ticket matched by
+`UI_JQL` in `config.env` (all your open tickets by default), then starts an
+**Implement** agent for each downloaded ticket not implemented yet, up to
+`MAX_PARALLEL` at once. That includes tickets you only analyzed in the app.
+`handzoff watch` repeats it every `POLL_INTERVAL` seconds. `handzoff` with no
+command and `handzoff retry KEY` do the same `run`, so try it with `DRY_RUN=1`
+first: that prints what `run`, `pr`, `review-post`, `approve`, `archive` and
+`rm-worktrees` would do and changes nothing. Not every command honours it:
+`pause` still stops the agent.
 
-A review has a key of its own, `rv_<owner>_<repo>-<N>`: the review of
-`acme/web#12` is `rv_acme_web-12`. Commands that take a ticket key accept it,
+A review has a key of its own, `rv_<owner>_<repo>-<N>`, with every other
+character turned into `_`: the review of `acme/web#12` is `rv_acme_web-12`. Commands that take a ticket key accept it,
 for example `DRY_RUN=1 handzoff review-post rv_acme_web-12`. `approve` takes
 the head commit you reviewed, so it never approves a push you have not seen.
 
 ## Configuration
 
-Settings are read in this order, and later ones win:
+Three places hold settings:
 
-1. `~/.config/handzoff/credentials.env` — Jira login, `AGENT_MODEL`, and any
-   environment variable agents need (it is exported to them).
-2. `~/.config/handzoff/config.env` — everything else; the template with every
-   setting and its comments is `engine/config.env.example`.
-3. The app's Settings sheet — it saves each value you change as an override
-   in `~/.local/share/handzoff/state/ui_<NAME>`.
+| File | Holds | Wins over |
+|---|---|---|
+| `~/.config/handzoff/config.env` | Everything; `engine/config.env.example` is the template with every setting and its comments | — |
+| `~/.config/handzoff/credentials.env` | Jira login, the picker's `AGENT_MODEL`, and any environment variable agents need (it is exported to them) | `config.env` |
+| `~/.local/share/handzoff/state/ui_<NAME>` | Every engine value you change in the app's Settings window | both |
 
-So when an edit to `config.env` has no effect, an override from the app still
-differs; saving the same value in Settings removes it. Settings covers the
-paths, the board sections, the repo map, the prompts, the parallel limit and
-the statuses that settle a ticket. The pull request, review and test stack
-settings live only in `config.env`.
+`config.env` loads `credentials.env` near its top (`JIRA_CREDS_FILE`); keep
+that line. When an edit to `config.env` has no effect, an override from the
+app still differs; saving the same value in Settings removes it. The board
+sections, the statuses that settle a ticket, notifications and the shortcut
+are app preferences, not engine settings.
+
+Settings (`⌘,`) groups everything in panes: General, Accounts,
+Notifications, Keyboard, Board, Repositories, Agents (model, sandbox
+folders, prompts), Testing and Pull Requests (pull requests and agent
+reviews).
 
 The settings you are most likely to need:
 
@@ -391,8 +416,9 @@ The settings you are most likely to need:
 | `BASE_BRANCH` | first of `dev`, `main`, `master` | Branch ticket worktrees start from |
 | `AGENT_MODEL` | `opencode/deepseek-v4.1-flash-free` | Model agents run with |
 | `MAX_PARALLEL` | `3` | Agents `handzoff run` keeps going at once |
-| `SANDBOX_WRITE_DIRS` | — | Extra directories agents may write, such as toolchain caches |
+| `SANDBOX_WRITE_DIRS` | — | Extra directories agents may write, such as toolchain caches (Settings → Agents → Sandbox) |
 | `PR_DRAFT` | `1` | `0` opens pull requests ready for review |
+| `PR_BODY` | `agent` | `summary` always uses the implementation summary as the description |
 | `PR_JIRA_STATUS` | — | Jira status a ticket moves to when its pull request opens |
 
 ## What agents can touch
@@ -404,16 +430,16 @@ confines them in two layers instead:
   workspace is allowed, editing is allowed only inside the ticket's worktrees.
 - **macOS sandbox** (`sandbox-exec`): the agent process can read anything your
   user can, but it can write only to the ticket's worktrees, temp
-  directories, `~/Library`, OpenCode's session store, and the `~/.npm` and
-  `~/.nuget` caches. An agent reviewing someone else's pull request gets only
+  directories, `~/Library`, OpenCode's data (`~/.local/share/opencode` and
+  Handzoff's own session store), and the `~/.npm` and `~/.nuget` caches. An agent reviewing someone else's pull request gets only
   `~/Library/Caches` and `~/Library/Developer` of `~/Library`. Add your
-  toolchain's caches with `SANDBOX_WRITE_DIRS`, or builds inside the sandbox
+  toolchain's caches in Settings → Agents → Sandbox, or builds inside the sandbox
   will fail.
 
 The sandbox limits writes, not reads or network access: an agent can read
 files outside the workspace and can reach the internet, so nothing stops a
-`git push` an agent decides to run. The default prompts leave changes
-uncommitted, and the follow-up prompts forbid committing. Do not point an
+`git push` an agent decides to run. The default prompts do not ask the agent
+to commit, and the follow-up prompts forbid it. Do not point an
 agent at tickets or repositories you would not trust a contractor with.
 
 Review comments handed to an agent are text written by other people. In a
@@ -441,7 +467,7 @@ Paths must not contain spaces.
 | Anything at all | `handzoff check` |
 | A run failed | The row's message, then **Agent log** in its `…` menu; **Retry** runs it again |
 | A run ends at once with no changes | A free model out of quota: pick another model |
-| A build fails inside the agent | Add the toolchain's cache to `SANDBOX_WRITE_DIRS` |
+| A build fails inside the agent | Add the toolchain's cache in Settings → Agents → Sandbox |
 | `config.env` edits do nothing | An override from the app in `~/.local/share/handzoff/state/ui_*` |
 | A model is missing from the picker | [docs/models.md](docs/models.md#choose-the-model) |
 | The PRs tab is stale | `~/.local/share/handzoff/state/pr-list-error.log` |
@@ -456,17 +482,18 @@ data. With Homebrew: `brew upgrade --fetch-HEAD handzoff`, then
 `handzoff-setup`.
 
 **Uninstall:** quit the app, remove it from your login items, then delete
-`~/Applications/Handzoff.app`, the `handzoff` and `hz` links in
-`~/.local/bin` (or `brew uninstall handzoff`), and, to drop your data too,
-`~/.config/handzoff` and `~/.local/share/handzoff`. Ticket worktrees stay in
-your repos until you remove them.
+`~/Applications/Handzoff.app` and the `handzoff` and `hz` links in
+`~/.local/bin` (with Homebrew, also `brew uninstall handzoff`). To drop your
+data too, delete `~/.config/handzoff`, `~/.local/share/handzoff`,
+`~/Library/Application Support/Handzoff` and `<WORKSPACE_ROOT>/.jira-context`.
+Ticket worktrees stay in your repos until you remove them.
 
 ## Develop
 
 | Folder | What it is |
 |---|---|
-| `engine/` | `handzoff`, the zsh CLI that does all the work: Jira, worktrees, agents, pull requests |
-| `app/` | The menu bar app (Swift, builds with the Command Line Tools). It reads the engine's state and calls the CLI |
+| `engine/` | `handzoff`, the zsh CLI: ticket downloads, worktrees, agents, pull requests, reviews |
+| `app/` | The menu bar app (Swift, builds with the Command Line Tools). It reads the engine's state, queries Jira for the board, and calls the CLI |
 | `raycast/` | The Raycast extension |
 
 ```sh

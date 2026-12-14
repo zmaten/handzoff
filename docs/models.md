@@ -95,7 +95,7 @@ model can fail quietly once its quota runs out: the run ends at once, with no
 error and no changes. Pick another model and retry.
 
 The picker lists what `opencode models` lists. Handzoff runs OpenCode with a
-data directory of its own, which registers only OpenCode's built-in
+session database of its own, which registers only OpenCode's built-in
 providers. A provider you added only in the OpenCode desktop app is missing
 there; declare it as a `provider` block in `~/.config/opencode/opencode.jsonc`.
 
