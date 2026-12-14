@@ -150,12 +150,12 @@ private struct SidebarRow: View {
     let unsaved: Bool
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Image(systemName: pane.symbol)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.white)
-                .frame(width: 20, height: 20)
-                .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .frame(width: 22, height: 22)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .fill(pane.tint.gradient))
             Text(pane.title)
             Spacer(minLength: 4)
@@ -165,6 +165,9 @@ private struct SidebarRow: View {
                 .opacity(unsaved ? 1 : 0)
                 .help("Unsaved changes")
         }
+        // the sidebar List packs rows tightly; System Settings gives each
+        // row more air
+        .padding(.vertical, 5)
     }
 }
 
