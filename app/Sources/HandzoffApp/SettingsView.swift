@@ -44,8 +44,9 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: Color(nsColor: .systemGray)
         case .board: .blue
         case .repositories: .orange
-        case .agents: .purple
-        case .keyboard: .teal
+        case .agents: .green
+        // darker than General's grey, so the two stay apart
+        case .keyboard: Color(white: 0.38)
         }
     }
 }
