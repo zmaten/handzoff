@@ -297,7 +297,9 @@ struct PullRequestRow: View {
                         // Start a review, or see that one runs. In the tree on every row,
                         // collapsed while hidden.
                         Button(action: onReview) { Image(systemName: review.symbol) }
-                            .buttonStyle(.plain)
+                            // the whole box takes the click; a plain style left all but the
+                            // glyph to the row, which opened the pull request
+                            .buttonStyle(RowActionStyle())
                             .font(.system(size: RowActionStyle.iconSize))
                             .foregroundStyle(review.isBusy ? Color.secondary : Color.primary)
                             .rowActionHover(tint: .primary, focused: focus == .review)
@@ -309,7 +311,9 @@ struct PullRequestRow: View {
                             .clipped()
                         // Approve: asks first, then submits. Collapsed like the review button.
                         Button(action: onApprove) { Image(systemName: approving ? "ellipsis" : "checkmark.circle") }
-                            .buttonStyle(.plain)
+                            // the whole box takes the click; a plain style left all but the
+                            // glyph to the row, which opened the pull request
+                            .buttonStyle(RowActionStyle())
                             .font(.system(size: RowActionStyle.iconSize))
                             .foregroundStyle(approving ? Color.secondary : Color.green)
                             .rowActionHover(tint: .green, focused: focus == .approve)
