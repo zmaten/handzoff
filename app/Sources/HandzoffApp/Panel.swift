@@ -1691,33 +1691,27 @@ struct TicketRow: View {
             // tree, collapsed (removing them crashed AttributeGraph).
             HStack(spacing: 2) {
                 Button(action: onAnalyze) { Image(systemName: "doc.text.magnifyingglass") }
-                    .buttonStyle(.plain)
                     .rowActionHover(tint: .primary, focused: focused(.analyze))
                     .help("Analyze")
                     .rowActionShown(showAnalyze)
                 Button(action: onImplement) { Image(systemName: "hammer") }
-                    .buttonStyle(.plain)
                     .rowActionHover(tint: .primary, focused: focused(.implement))
                     .help("Implement")
                     .rowActionShown(showImplement)
                 Button(action: onTest) { Image(systemName: "testtube.2") }
-                    .buttonStyle(.plain)
                     .rowActionHover(tint: .primary, focused: focused(.test))
                     .help("Run tests")
                     .rowActionShown(showTest)
                 Button(action: onPublish) { Image(systemName: "arrow.triangle.pull") }
-                    .buttonStyle(.plain)
                     .rowActionHover(tint: .primary, focused: focused(.publish))
                     .help(publishTitle)
                     .rowActionShown(showPublish)
                 Button(action: onPrompt) { Image(systemName: "text.bubble") }
-                    .buttonStyle(.plain)
                     .rowActionHover(tint: .primary, focused: focused(.prompt))
                     .help("Prompt the agent")
                 Button(action: onToggleSettled) {
                     Image(systemName: settled ? "checkmark.rectangle.stack.fill" : "checkmark.rectangle.stack")
                 }
-                .buttonStyle(.plain)
                 .rowActionHover(tint: .primary, focused: focused(.settle))
                 .help(settled ? "Unsettle" : "Settle")
                 .rowActionShown(showSettle)
@@ -1730,7 +1724,6 @@ struct TicketRow: View {
                 } label: {
                     Image(systemName: "ellipsis.circle")
                 }
-                .buttonStyle(.plain)
                 .rowActionHover(tint: .primary, focused: focused(.more))
                 .background(MenuAnchor(box: menuAnchor).allowsHitTesting(false))
                 .help("More actions")
