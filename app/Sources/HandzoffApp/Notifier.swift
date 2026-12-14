@@ -12,6 +12,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
     var onPullRequest: ((String) -> Void)?
     /// A notification about a page of the forge was opened; called with its address.
     var onOpenPage: ((String) -> Void)?
+    /// A finished agent review's "Show review" was clicked; called with its key.
+    var onShowReview: ((String) -> Void)?
 
     func activate() {
         // UNUserNotificationCenter aborts without a proper app bundle
@@ -30,6 +32,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
                                    intentIdentifiers: []),
             UNNotificationCategory(identifier: "REVIEW",
                                    actions: [UNNotificationAction(identifier: "OPEN", title: "Open")],
+                                   intentIdentifiers: []),
+            UNNotificationCategory(identifier: "AGENTREVIEW",
+                                   actions: [UNNotificationAction(identifier: "SHOW", title: "Show review"),
+                                             UNNotificationAction(identifier: "OPEN", title: "Open PR")],
                                    intentIdentifiers: []),
         ])
         center.requestAuthorization(options: [.alert]) { _, _ in }
@@ -75,6 +81,20 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
             UNNotificationRequest(identifier: "review-" + id, content: content, trigger: nil))
     }
 
+    /// An agent review finished. "Show review" opens its findings in the
+    /// panel, "Open PR" the pull request. One notification per pull request.
+    func postAgentReview(key: String, target: String, title: String, body: String, url: String) {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.categoryIdentifier = "AGENTREVIEW"
+        content.userInfo = ["key": key, "url": url]
+        content.sound = .default
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "review-agent-" + target, content: content, trigger: nil))
+    }
+
     func postNewTicket(_ ticket: Ticket) {
         guard Bundle.main.bundleIdentifier != nil else { return }
         let content = UNMutableNotificationContent()
@@ -96,6 +116,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
         case ("PULLREQUEST", "OPEN"), ("PULLREQUEST", UNNotificationDefaultActionIdentifier):
             Task { @MainActor in self.onPullRequest?(key) }
         case ("REVIEW", "OPEN"), ("REVIEW", UNNotificationDefaultActionIdentifier):
+            let url = content.userInfo["url"] as? String ?? ""
+            Task { @MainActor in self.onOpenPage?(url) }
+        case ("AGENTREVIEW", "SHOW"), ("AGENTREVIEW", UNNotificationDefaultActionIdentifier):
+            Task { @MainActor in self.onShowReview?(key) }
+        case ("AGENTREVIEW", "OPEN"):
             let url = content.userInfo["url"] as? String ?? ""
             Task { @MainActor in self.onOpenPage?(url) }
         case ("NEWTICKET", "ANALYZE"):
