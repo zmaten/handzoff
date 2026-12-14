@@ -336,6 +336,12 @@ final class Store: ObservableObject {
         }
     }
 
+    /// Set by the app shell: closes the panel and brings up the Settings
+    /// window (`SettingsWindow`).
+    var onOpenSettings: (() -> Void)?
+
+    func openSettings() { onOpenSettings?() }
+
     func openConfigFile() {
         openPath(AppPaths.configFile)
     }

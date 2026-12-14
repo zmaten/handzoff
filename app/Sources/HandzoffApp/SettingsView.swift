@@ -1,312 +1,99 @@
 import SwiftUI
 import HandzoffCore
 
+/// The categories in the Settings window's sidebar.
+enum SettingsPane: String, CaseIterable, Identifiable {
+    case general, board, repositories, agents, keyboard
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .board: "Board"
+        case .repositories: "Repositories"
+        case .agents: "Agents"
+        case .keyboard: "Keyboard"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .board: "rectangle.stack"
+        case .repositories: "folder"
+        case .agents: "sparkles"
+        case .keyboard: "keyboard"
+        }
+    }
+}
+
+/// Root of the Settings window (`SettingsWindow`): a sidebar of panes and a
+/// grouped form, with Revert and Save under every pane. Values are kept in
+/// a draft until Save, except panel opacity and the global shortcut.
 struct SettingsView: View {
-    @UEnvironmentObject var store: Store
-    @UEnvironment(\.dismiss) private var dismiss
-    @UState private var contextDir: String = ""
-    @UState private var workspaceRoot: String = ""
-    @UState private var maxParallel = "3"
-    @UState private var pollInterval = "300"
-    @UState private var sections: [TicketSection] = []
-    @UState private var sectionTests: [UUID: String] = [:]
-    @UState private var promptTemplates: [String] = []
-    @UState private var settledStatusesText = ""
-    @UState private var repoMap = ""
-    @UState private var editorApp = ""
-    @UState private var agentPrompt = ""
-    @UState private var analyzePrompt = ""
-    @UState private var testPrompt = ""
-    @AppStorage(PanelOpacity.key) private var panelOpacity = PanelOpacity.default
-    @AppStorage(GlobalShortcut.key) private var globalShortcut = GlobalShortcut.default.rawValue
+    @ObservedObject var model: SettingsModel
+    @UState private var pane: SettingsPane?
+
+    init(model: SettingsModel, pane: SettingsPane = .general) {
+        self.model = model
+        _pane = UState(initialValue: pane)
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Settings")
-                    .font(.headline)
-                Text("Handzoff \(Self.displayVersion)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-
-                section("Paths") {
-                    field("Workspace root (contains the repos)", $workspaceRoot, "/path/to/workspace")
-                    field("Ticket context root", $contextDir, "/path/to/ticket-context")
-                    field("Editor app (opens worktrees, logs and reports)", $editorApp, "Visual Studio Code")
-                }
-
-                section("Appearance") {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Panel opacity").font(.caption).foregroundStyle(.secondary)
-                        HStack(spacing: 8) {
-                            Text("Glass").font(.caption2).foregroundStyle(.secondary)
-                            Slider(value: $panelOpacity, in: 0...1)
-                                .controlSize(.small)
-                            Text("Solid").font(.caption2).foregroundStyle(.secondary)
-                        }
-                        Text("Applies right away, without Save.")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
-                section("Keyboard") {
-                    Picker("Show Handzoff from anywhere", selection: $globalShortcut) {
-                        ForEach(GlobalShortcut.allCases) { shortcut in
-                            Text(shortcut.label).tag(shortcut.rawValue)
-                        }
-                    }
-                    .font(.caption)
-                    .controlSize(.small)
-                    Text("Applies right away, without Save. In the panel: ↑ ↓ through search, tabs and rows; ← → switch tabs or walk a row's actions; ↩ run; / search; ⌘1–4 tabs; esc close.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-
-                section("Tuning") {
-                    field("Max parallel agents", $maxParallel, "3")
-                    field("Watch interval in seconds (used by `handzoff watch`)", $pollInterval, "300")
-                }
-
-                section("Board") {
-                    field("Jira statuses that settle a ticket (comma separated)",
-                          $settledStatusesText, "Test")
-                    Text("Status category Done always settles. Add workflow statuses that Jira keeps in an open category, so finished work leaves the board.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-
-                section("Sections") {
-                    Text("Each section runs its own JQL. Order is top to bottom; a ticket can appear in more than one section.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    ForEach($sections) { $section in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                TextField("Section name", text: $section.name)
-                                    .textFieldStyle(.roundedBorder)
-                                    .font(.caption)
-                                Menu {
-                                    Button("Move up") { move(section.id, -1) }
-                                    Button("Move down") { move(section.id, 1) }
-                                    Button("Duplicate") { duplicate(section) }
-                                    Button("Test query") {
-                                        Task { await testQuery(section) }
-                                    }
-                                } label: {
-                                    Image(systemName: "ellipsis.circle")
-                                }
-                                .menuStyle(.borderlessButton)
-                                .menuIndicator(.hidden)
-                                .fixedSize()
-                                .help("Reorder, duplicate, or test this section")
-                                Button {
-                                    sections.removeAll { $0.id == section.id }
-                                } label: {
-                                    Image(systemName: "minus.circle.fill")
-                                        .foregroundStyle(.red)
-                                }
-                                .buttonStyle(.plain)
-                                .help("Remove section")
-                            }
-                            TextField("JQL", text: $section.jql, axis: .vertical)
-                                .textFieldStyle(.roundedBorder)
-                                .lineLimit(2...4)
-                                .font(.caption)
-                            Toggle("Collapsible", isOn: $section.collapsible)
-                                .toggleStyle(.checkbox)
-                                .font(.caption)
-                            if let result = sectionTests[section.id] {
-                                Text(result)
-                                    .font(.caption2)
-                                    .foregroundStyle(result.hasPrefix("✓") ? .green : .red)
-                            }
-                        }
-                        .padding(.vertical, 3)
-                    }
-                    HStack(spacing: 12) {
-                        Button {
-                            sections.append(TicketSection(name: "New section", jql: ""))
-                        } label: {
-                            Label("Add section", systemImage: "plus.circle")
-                        }
-                        Button("Add default sections") {
-                            let existing = Set(sections.map(\.jql))
-                            sections.append(contentsOf: TicketSection.defaults
-                                .filter { !existing.contains($0.jql) }
-                                .map { TicketSection(name: $0.name, jql: $0.jql) })
-                        }
-                    }
-                    .buttonStyle(.link)
-                    .font(.caption)
-                }
-
-                section("Prompt templates") {
-                    Text("Shown in the Prompt sheet's Templates menu. Leave empty to hide it.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    ForEach(promptTemplates.indices, id: \.self) { index in
-                        HStack(spacing: 6) {
-                            TextField("Template", text: $promptTemplates[index], axis: .vertical)
-                                .textFieldStyle(.roundedBorder)
-                                .lineLimit(1...3)
-                                .font(.caption)
-                            Button {
-                                promptTemplates.remove(at: index)
-                            } label: {
-                                Image(systemName: "minus.circle.fill")
-                                    .foregroundStyle(.red)
-                            }
-                            .buttonStyle(.plain)
-                            .help("Remove template")
-                        }
-                    }
-                    Button {
-                        promptTemplates.append("")
-                    } label: {
-                        Label("Add template", systemImage: "plus.circle")
-                    }
-                    .buttonStyle(.link)
-                    .font(.caption)
-                }
-
-                section("Repositories") {
-                    Text("One Jira project per line: PROJECT=repoA,repoB. Repos are folder names under the workspace root (or absolute paths); the first one holds the ticket context.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    TextField("PROJ=repo-a,repo-b", text: $repoMap, axis: .vertical)
-                        .textFieldStyle(.roundedBorder)
-                        .lineLimit(2...6)
-                        .font(.caption.monospaced())
-                }
-
-                section("Agent prompts (use $KEY for ticket key)") {
-                    TextField("Implement", text: $agentPrompt, axis: .vertical)
-                        .textFieldStyle(.roundedBorder)
-                        .lineLimit(3...6)
-                        .font(.caption)
-                    TextField("Analyze", text: $analyzePrompt, axis: .vertical)
-                        .textFieldStyle(.roundedBorder)
-                        .lineLimit(3...6)
-                        .font(.caption)
-                    TextField("Test", text: $testPrompt, axis: .vertical)
-                        .textFieldStyle(.roundedBorder)
-                        .lineLimit(3...6)
-                        .font(.caption)
-                }
-
-                HStack {
-                    Button("Save") {
-                        store.saveEngineSettings([
-                            .workspaceRoot: workspaceRoot,
-                            .contextDir: contextDir,
-                            .maxParallel: maxParallel,
-                            .pollInterval: pollInterval,
-                            .repoMap: RepoMap.format(RepoMap.parse(repoMap)),
-                            .agentPrompt: agentPrompt,
-                            .analyzePrompt: analyzePrompt,
-                            .testPrompt: testPrompt,
-                        ])
-                        store.saveEditorApp(editorApp)
-                        store.sections = sections
-                            .map {
-                                TicketSection(id: $0.id,
-                                              name: $0.name.trimmingCharacters(in: .whitespaces),
-                                              jql: $0.jql.trimmingCharacters(in: .whitespacesAndNewlines),
-                                              collapsible: $0.collapsible)
-                            }
-                            .filter { !$0.name.isEmpty && !$0.jql.isEmpty }
-                        store.saveSections()
-                        store.promptTemplates = promptTemplates
-                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                            .filter { !$0.isEmpty }
-                        store.savePromptTemplates()
-                        store.settledStatuses = settledStatusesText
-                            .split(separator: ",")
-                            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                            .filter { !$0.isEmpty }
-                        store.saveSettledStatuses()
-                        dismiss()
-                        Task { await store.refreshJira() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-                    Button("Cancel") { dismiss() }
-                        .buttonStyle(.bordered)
-                    Spacer()
-                    Button("Edit config.env") { store.openConfigFile() }
-                        .buttonStyle(.link)
-                        .font(.caption)
-                }
-                Text("Sections refresh immediately on save. Other values apply to the next agent launch. Values that differ from config.env are saved as overrides in the engine state; config.env itself is never rewritten.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+        HStack(spacing: 0) {
+            List(SettingsPane.allCases, selection: $pane) { pane in
+                Label(pane.title, systemImage: pane.symbol)
+                    .tag(pane)
             }
-            .padding(16)
+            .listStyle(.sidebar)
+            .frame(width: 180)
+
+            Divider()
+
+            VStack(spacing: 0) {
+                Form {
+                    switch pane ?? .general {
+                    case .general: GeneralPane(model: model)
+                    case .board: BoardPane(model: model)
+                    case .repositories: RepositoriesPane(model: model)
+                    case .agents: AgentsPane(model: model)
+                    case .keyboard: KeyboardPane()
+                    }
+                }
+                .formStyle(.grouped)
+
+                Divider()
+                footer
+            }
         }
-        .frame(width: 460, height: 620)
-        .onAppear {
-            // a sheet focuses its first text field; opening Settings should not
-            // put the caret in "Workspace root"
-            DispatchQueue.main.async { NSApp.keyWindow?.makeFirstResponder(nil) }
-            contextDir = store.contextDir
-            workspaceRoot = store.workspaceRoot
-            editorApp = store.editorApp
-            maxParallel = store.config.maxParallel
-            pollInterval = store.config.pollInterval
-            sections = store.sections
-            promptTemplates = store.promptTemplates
-            settledStatusesText = store.settledStatuses.joined(separator: ", ")
-            repoMap = RepoMap.format(store.config.repoMap)
-            agentPrompt = store.config.agentPrompt
-            analyzePrompt = store.config.analyzePrompt
-            testPrompt = store.config.testPrompt
-        }
+        .frame(minWidth: 680, minHeight: 460)
     }
 
-    private func move(_ id: UUID, _ delta: Int) {
-        guard let index = sections.firstIndex(where: { $0.id == id }) else { return }
-        let target = index + delta
-        guard sections.indices.contains(target) else { return }
-        sections.swapAt(index, target)
-    }
-
-    private func duplicate(_ section: TicketSection) {
-        guard let index = sections.firstIndex(where: { $0.id == section.id }) else { return }
-        sections.insert(TicketSection(name: section.name + " copy",
-                                      jql: section.jql,
-                                      collapsible: section.collapsible),
-                        at: index + 1)
-    }
-
-    @MainActor
-    private func testQuery(_ section: TicketSection) async {
-        let jql = section.jql.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !jql.isEmpty else {
-            sectionTests[section.id] = "✗ empty query"
-            return
-        }
-        sectionTests[section.id] = "Testing…"
-        do {
-            let tickets = try await JiraService.fetchTickets(config: store.config, jql: jql)
-            sectionTests[section.id] = "✓ \(tickets.count) tickets"
-        } catch {
-            sectionTests[section.id] = "✗ \(error.localizedDescription)"
-        }
-    }
-
-    private func section(_ title: String, @ViewBuilder _ content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title.uppercased())
-                .font(.caption2.bold())
+    private var footer: some View {
+        HStack(spacing: 10) {
+            Button("Edit config.env") { model.store.openConfigFile() }
+                .buttonStyle(.link)
+                .help("Values saved here are overrides in the engine state; config.env itself is never rewritten.")
+            Spacer()
+            Text(model.isDirty ? "Unsaved changes" : "Agent settings apply to the next launch")
+                .font(.caption)
                 .foregroundStyle(.secondary)
-            content()
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Button("Revert") { model.revert() }
+                .disabled(!model.isDirty)
+            Button("Save") { model.save() }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(!model.isDirty)
         }
-        .padding(.top, 4)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
     }
 
     /// `git describe` output such as `v2.0.0-1-g9beca5e` reads as a broken
-    /// version; show it as `2.0.0 (1 commit after, 9beca5e)` instead.
+    /// version; show it as `2.0.0 (+1, 9beca5e)` instead.
     static var displayVersion: String {
         let raw = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         let trimmed = raw.hasPrefix("v") ? String(raw.dropFirst()) : raw
@@ -317,13 +104,237 @@ struct SettingsView: View {
         let hash = parts[parts.count - 1].dropFirst()
         return "\(tag) (+\(ahead), \(hash))"
     }
+}
 
-    private func field(_ label: String, _ binding: Binding<String>, _ placeholder: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            TextField(placeholder, text: binding)
-                .textFieldStyle(.roundedBorder)
-                .font(.caption)
+/// Small grey explanation under a form row.
+private struct Hint: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// A multi-line text editor with a visible frame, for prompts and JQL.
+private struct Editor: View {
+    @Binding var text: String
+    var height: CGFloat = 60
+    var monospaced = false
+
+    var body: some View {
+        TextEditor(text: $text)
+            .font(monospaced ? .body.monospaced() : .body)
+            .scrollContentBackground(.hidden)
+            .padding(4)
+            .frame(height: height)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.25)))
+    }
+}
+
+private struct GeneralPane: View {
+    @ObservedObject var model: SettingsModel
+    @AppStorage(PanelOpacity.key) private var panelOpacity = PanelOpacity.default
+
+    var body: some View {
+        Section {
+            TextField("Workspace root", text: $model.draft.workspaceRoot, prompt: Text("/path/to/workspace"))
+            TextField("Ticket context root", text: $model.draft.contextDir, prompt: Text("/path/to/ticket-context"))
+            TextField("Editor app", text: $model.draft.editorApp, prompt: Text("Visual Studio Code"))
+        } header: {
+            Text("Paths")
+        } footer: {
+            Hint("The workspace root contains the repositories. The editor app opens worktrees, logs and reports.")
+        }
+
+        Section {
+            LabeledContent("Panel opacity") {
+                HStack(spacing: 8) {
+                    Text("Glass").font(.caption).foregroundStyle(.secondary)
+                    Slider(value: $panelOpacity, in: 0...1)
+                    Text("Solid").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("Appearance")
+        } footer: {
+            Hint("Applies right away, without Save.")
+        }
+
+        Section("About") {
+            LabeledContent("Version", value: SettingsView.displayVersion)
+            LabeledContent("Config file", value: AppPaths.configFile)
+                .textSelection(.enabled)
+        }
+    }
+}
+
+private struct BoardPane: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Section {
+            TextField("Statuses that settle a ticket", text: $model.draft.settledStatuses, prompt: Text("Test, Released"))
+        } header: {
+            Text("Settling")
+        } footer: {
+            Hint("Comma separated. Status category Done always settles. Add workflow statuses that Jira keeps in an open category, so finished work leaves the board.")
+        }
+
+        ForEach($model.draft.sections) { $section in
+            Section {
+                TextField("Name", text: $section.name)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("JQL")
+                    Editor(text: $section.jql, height: 52, monospaced: true)
+                }
+                Toggle("Collapsible", isOn: $section.collapsible)
+                if let result = model.sectionTests[section.id] {
+                    Text(result)
+                        .font(.caption)
+                        .foregroundStyle(result.hasPrefix("✓") ? .green : result.hasPrefix("✗") ? .red : .secondary)
+                }
+            } header: {
+                HStack {
+                    Text(section.name.isEmpty ? "Section" : section.name)
+                    Spacer()
+                    Button("Test query") { Task { await model.testQuery(section) } }
+                    Menu {
+                        Button("Move up") { model.moveSection(section.id, -1) }
+                        Button("Move down") { model.moveSection(section.id, 1) }
+                        Button("Duplicate") { model.duplicateSection(section) }
+                        Divider()
+                        Button("Remove", role: .destructive) {
+                            model.draft.sections.removeAll { $0.id == section.id }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Reorder, duplicate or remove this section")
+                }
+                .buttonStyle(.link)
+            }
+        }
+
+        Section {
+            HStack(spacing: 16) {
+                Button {
+                    model.draft.sections.append(TicketSection(name: "New section", jql: ""))
+                } label: {
+                    Label("Add section", systemImage: "plus")
+                }
+                Button("Add default sections") { model.addDefaultSections() }
+            }
+        } footer: {
+            Hint("Each section runs its own JQL, top to bottom. A ticket can appear in more than one section.")
+        }
+    }
+}
+
+private struct RepositoriesPane: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Section {
+            Editor(text: $model.draft.repoMap, height: 160, monospaced: true)
+        } header: {
+            Text("Repository map")
+        } footer: {
+            Hint("One Jira project per line: PROJECT=repoA,repoB. Repos are folder names under the workspace root, or absolute paths. The first one holds the ticket context.")
+        }
+    }
+}
+
+private struct AgentsPane: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Section("Limits") {
+            TextField("Max parallel agents", text: $model.draft.maxParallel, prompt: Text("3"))
+            TextField("Watch interval (seconds)", text: $model.draft.pollInterval, prompt: Text("300"))
+        }
+
+        Section {
+            prompt("Analyze", $model.draft.analyzePrompt)
+            prompt("Implement", $model.draft.agentPrompt)
+            prompt("Test", $model.draft.testPrompt)
+        } header: {
+            Text("Agent prompts")
+        } footer: {
+            Hint("$KEY stands for the ticket key.")
+        }
+
+        Section {
+            ForEach(model.draft.promptTemplates.indices, id: \.self) { index in
+                HStack(alignment: .top) {
+                    TextField("Template", text: $model.draft.promptTemplates[index], axis: .vertical)
+                        .labelsHidden()
+                        .lineLimit(1...4)
+                    Button {
+                        model.draft.promptTemplates.remove(at: index)
+                    } label: {
+                        Image(systemName: "minus.circle.fill").foregroundStyle(.red)
+                    }
+                    .buttonStyle(.plain)
+                    .help("Remove template")
+                }
+            }
+            Button {
+                model.draft.promptTemplates.append("")
+            } label: {
+                Label("Add template", systemImage: "plus")
+            }
+            .buttonStyle(.link)
+        } header: {
+            Text("Prompt templates")
+        } footer: {
+            Hint("Shown in the Prompt sheet's Templates menu. Leave empty to hide the menu.")
+        }
+    }
+
+    private func prompt(_ title: String, _ text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+            Editor(text: text, height: 120)
+        }
+    }
+}
+
+private struct KeyboardPane: View {
+    @AppStorage(GlobalShortcut.key) private var globalShortcut = GlobalShortcut.default.rawValue
+
+    var body: some View {
+        Section {
+            Picker("Show Handzoff from anywhere", selection: $globalShortcut) {
+                ForEach(GlobalShortcut.allCases) { shortcut in
+                    Text(shortcut.label).tag(shortcut.rawValue)
+                }
+            }
+        } footer: {
+            Hint("Applies right away, without Save.")
+        }
+
+        Section("In the panel") {
+            key("↑ ↓", "Search, tabs and rows")
+            key("← →", "Switch tabs, or walk a row's actions")
+            key("↩", "Run the selection")
+            key("/", "Search")
+            key("⌘1 – ⌘4", "Switch tabs")
+            key("⌘,", "Settings")
+            key("esc", "Clear the search, then close")
+        }
+    }
+
+    private func key(_ keys: String, _ action: String) -> some View {
+        LabeledContent(action) {
+            Text(keys).font(.body.monospaced()).foregroundStyle(.secondary)
         }
     }
 }

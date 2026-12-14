@@ -212,7 +212,13 @@ Architecture rules worth keeping:
    (default `~/src`; app Settings writes `state/ui_workspace_root`).
    `REPO_MAP[PROJ]` values are repo directory NAMES under the root (absolute
    paths also accepted). Context defaults under the root too.
- - **App Settings overrides:** the app's Settings sheet edits every config
+ - **Settings is a regular window** (`SettingsWindow`, gear / ⌘,), not a
+   sheet: it outlives the panel, which closes when it opens (the panel floats
+   above normal windows). Edits live in a `SettingsModel` draft until Save;
+   closing with unsaved changes asks. Panel opacity and the global shortcut
+   apply at once. `HANDZOFF_SNAPSHOT_SETTINGS=<png>` (autotest) renders every
+   pane as `<png-base>-<pane>.png`; `HANDZOFF_SNAPSHOT_SETTINGS_PANE` picks one.
+ - **App Settings overrides:** the app's Settings window edits every config
    var (workspace root, context dir, MAX_PARALLEL, POLL_INTERVAL,
    AGENT/ANALYZE/TEST_PROMPT, the whole REPO_MAP as `PROJECT=repoA,repoB`
    lines) and persists each to `state/ui_<NAME>`; the script applies those
@@ -291,7 +297,7 @@ DONE:
   `pr-review` hand failing checks and review threads to the agent. Click-only:
   agents never push. Settings: `PR_TITLE`, `PR_DRAFT`, `PR_JIRA_LINK`,
   `PR_JIRA_STATUS`, `PR_CLEANUP_MERGED`, `PR_FIX_PROMPT`, `PR_REVIEW_PROMPT`
-  (config.env only, not in the Settings sheet yet).
+  (config.env only, not in the Settings window yet).
 
 - ✅ PRs tab, phase 1: `handzoff pr-list` → `state/pr-list.json`; the tab lists
   pull requests to review and the user's own, each led by what needs the user;
@@ -323,10 +329,10 @@ BACKLOG:
   in the same session instead of starting over; add findings to a pending
   review the user already has instead of refusing; edit a finding's text in
   the sheet before posting. Then: adopting an own pull request without a
-  ticket, the filter and the review settings in the Settings sheet, Raycast.
+  ticket, the filter and the review settings in the Settings window, Raycast.
 - Pull requests, next steps: post the agent's reply notes to the review
   threads; rebase on conflicts; opt-in automatic fix rounds with a cap; the PR
-  settings in the Settings sheet
+  settings in the Settings window
 - Brainstorm making the product universal — Windows support, work-management
   tools beyond Jira, monetization options
 - Re-attempt richer hover styling (accent highlight) incrementally, verifying

@@ -42,7 +42,6 @@ struct PanelView: View {
     // HANDZOFF_SNAPSHOT_TAB lets the autotest snapshot capture any tab
     @UState private var viewMode: PanelMode = PanelMode(
         rawValue: ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT_TAB"] ?? "") ?? .board
-    @UState private var showSettings = false
     @UState private var summaryTicket: Ticket?
     @UState private var errorPopupTicket: Ticket?
     @UState private var questionTicket: Ticket?
@@ -194,7 +193,7 @@ struct PanelView: View {
                     Text("No sections configured")
                         .font(.callout)
                         .foregroundStyle(.secondary)
-                    Button("Add a section in Settings") { showSettings = true }
+                    Button("Add a section in Settings") { store.openSettings() }
                         .buttonStyle(.link)
                         .font(.callout)
                 }
@@ -297,7 +296,7 @@ struct PanelView: View {
                 .controlSize(.small)
 
                 Button {
-                    showSettings = true
+                    store.openSettings()
                 } label: {
                     Image(systemName: "gearshape")
                         .frame(width: Self.footerIconWidth)
@@ -323,10 +322,6 @@ struct PanelView: View {
             let desired = metrics.total - metrics.scroll + metrics.content
             // leave the layout pass before resizing the hosting window
             DispatchQueue.main.async { onResizeContent(desired) }
-        }
-        .sheet(isPresented: $showSettings) {
-            SettingsView()
-                .environmentObject(store)
         }
         .sheet(item: $summaryTicket) { ticket in
             SummarySheetView(ticket: ticket)

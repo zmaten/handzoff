@@ -138,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         notifier.activate()
 
+        store.onOpenSettings = { [weak self] in self?.openSettings() }
         keyboard.onClose = { [weak self] in self?.hidePanel(restoreFocus: true) }
         keyboard.start()
         // the harness and the demo run beside the installed app: they must
@@ -256,6 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard self.autotestRounds >= 30 else { return }
                 self.writeSnapshot()
                 self.writeSheetSnapshot()
+                self.writeSettingsSnapshot()
                 print("AUTOTEST PASSED")
                 exit(0)
             }
@@ -318,6 +320,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hosting.cacheDisplay(in: hosting.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
         print("AUTOTEST sheet snapshot \(path)")
+    }
+
+    /// Autotest only: the Settings window rendered to HANDZOFF_SNAPSHOT_SETTINGS,
+    /// one PNG per pane (`<name>-<pane>.png`), or only
+    /// HANDZOFF_SNAPSHOT_SETTINGS_PANE.
+    private func writeSettingsSnapshot() {
+        let environment = ProcessInfo.processInfo.environment
+        guard let path = environment["HANDZOFF_SNAPSHOT_SETTINGS"] else { return }
+        let only = environment["HANDZOFF_SNAPSHOT_SETTINGS_PANE"].flatMap(SettingsPane.init(rawValue:))
+        let base = (path as NSString).deletingPathExtension
+        for pane in only.map({ [$0] }) ?? SettingsPane.allCases {
+            let view = SettingsView(model: SettingsModel(store: store), pane: pane)
+                .frame(width: 760, height: 560)
+                .background(Color(nsColor: .windowBackgroundColor))
+            let hosting = NSHostingView(rootView: view)
+            hosting.appearance = NSAppearance(named: .darkAqua)
+            hosting.frame = NSRect(x: 0, y: 0, width: 760, height: 560)
+            let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless],
+                                  backing: .buffered, defer: false)
+            window.contentView = hosting
+            window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+            window.orderFront(nil)
+            hosting.layoutSubtreeIfNeeded()
+            guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { continue }
+            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            let out = "\(base)-\(pane.rawValue).png"
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+            window.orderOut(nil)
+            print("AUTOTEST settings snapshot \(out)")
+        }
     }
 
     /// Autotest only: render the panel content to a PNG so a run leaves a
@@ -384,6 +416,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func rememberFrontApp() {
         let front = NSWorkspace.shared.frontmostApplication
         if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier { previousApp = front }
+    }
+
+    /// The gear, "Add a section in Settings" and ⌘,: the panel floats above
+    /// normal windows, so it closes before the Settings window comes up.
+    @objc func openSettings() {
+        hidePanel()
+        SettingsWindow.shared.show(store: store)
     }
 
     @objc private func togglePanel() {
@@ -720,6 +759,12 @@ func makeEditMenu() -> NSMenu {
     let editItem = NSMenuItem()
     main.addItem(editItem)
     let edit = NSMenu(title: "Edit")
+    // the first menu is the application menu: ⌘, opens Settings from the
+    // panel and from any other Handzoff window
+    let settings = edit.addItem(withTitle: "Settings…", action: #selector(AppDelegate.openSettings),
+                                keyEquivalent: ",")
+    settings.target = NSApp.delegate
+    edit.addItem(.separator())
     edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
     let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
     redo.keyEquivalentModifierMask = [.command, .shift]
