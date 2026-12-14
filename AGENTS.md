@@ -144,6 +144,10 @@ Architecture rules worth keeping:
   row's installed state. The global shortcut is a Carbon hot key
   (`GlobalHotKey`, no Accessibility permission), stored in UserDefaults
   (`GlobalShortcut.key`) and not registered by the autotest or the demo.
+  Where the panel opens is `PanelPlacement` (UserDefaults, Settings →
+  Appearance): by default the shortcut centres it on the pointer's screen and
+  a click (or anything else) drops it under the icon; the top edge stays put
+  as the list resizes.
 - **Generated ticket files** (analysis, summary, test report, question) are
   located through `TicketArtifact` in the app — central context copy first,
   then worktree copies. Pure logic lives in `HandzoffCore` so it is testable;

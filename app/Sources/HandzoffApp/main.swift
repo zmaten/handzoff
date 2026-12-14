@@ -137,6 +137,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notifier.onOpenPage = { [weak self] address in
             self?.store.openWebPage(address)
         }
+        notifier.onShowReview = { [weak self] key in
+            guard let self, ReviewKey.isReview(key) else { return }
+            self.store.requestedFindings = key
+            if self.panel?.isVisible != true { self.showPanel(fromKeyboard: false) }
+            NSApp.activate(ignoringOtherApps: true)
+        }
         notifier.activate()
 
         store.onOpenSettings = { [weak self] in self?.openSettings() }
@@ -432,7 +438,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func showPanel(fromKeyboard: Bool) {
         guard let button = statusItem?.button, let window = button.window,
-              let screenFrame = window.screen?.visibleFrame else { return }
+              let iconScreen = window.screen else { return }
+        let placement = PanelPlacement.stored(UserDefaults.standard.string(forKey: PanelPlacement.key))
+        let centered = placement.centers(fromKeyboard: fromKeyboard)
+        // centred: on the screen the pointer is on, where the user is looking
+        let pointer = NSEvent.mouseLocation
+        let screenFrame = centered
+            ? (NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? iconScreen).visibleFrame
+            : iconScreen.visibleFrame
         // A panel that reports !isVisible can still be on screen (e.g. after
         // the app was hidden and unhidden, or across a Space switch). Building
         // a new one on top would orphan it: a stale, unclosable window that
@@ -448,16 +461,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let ideal = hosting.fittingSize
         // the first measurement can be the whole list (Archive); clamp it like
         // every later resize so the panel never outgrows the screen
-        let available = window.frame.minY - 8 - screenFrame.minY
+        let top = PanelPlacement.top(centered: centered, icon: window.frame, screen: screenFrame)
+        let available = top - screenFrame.minY
         let size = NSSize(width: max(ideal.width, 480),
                           height: min(max(ideal.height, 300), Self.maxHeight(available: available)))
 
-        // anchor centered under the status icon, fully below the menu bar
-        let iconFrame = window.frame
-        var x = iconFrame.midX - size.width / 2
-        x = max(screenFrame.minX + 4, min(x, screenFrame.maxX - size.width - 4))
-        let y = iconFrame.minY - size.height - 8
-        let rect = NSRect(x: x, y: y, width: size.width, height: size.height)
+        // the top edge stays put as the list grows; see resizePanel
+        let x = PanelPlacement.left(centered: centered, width: size.width, icon: window.frame, screen: screenFrame)
+        let rect = NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
         panelTopY = rect.maxY
 
         let panel = KeyablePanel(contentRect: rect,
@@ -491,7 +502,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     /// Grows or shrinks the panel so the ticket list needs no scrolling, keeping
-    /// the top edge pinned under the menu bar and clamping to the screen.
+    /// the top edge pinned where the panel opened and clamping to the screen.
     /// A menu bar panel stays a glanceable surface: it grows with its list
     /// up to a comfortable height and scrolls beyond that, never past the
     /// space below the menu bar.

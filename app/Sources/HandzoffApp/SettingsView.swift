@@ -280,6 +280,7 @@ private struct Editor: View {
 private struct GeneralPane: View {
     @ObservedObject var model: SettingsModel
     @AppStorage(PanelOpacity.key) private var panelOpacity = PanelOpacity.default
+    @AppStorage(PanelPlacement.key) private var panelPlacement = PanelPlacement.default.rawValue
 
     var body: some View {
         Section {
@@ -300,10 +301,15 @@ private struct GeneralPane: View {
                     Text("Solid").font(.caption).foregroundStyle(.secondary)
                 }
             }
+            Picker("Panel position", selection: $panelPlacement) {
+                ForEach(PanelPlacement.allCases) { placement in
+                    Text(placement.label).tag(placement.rawValue)
+                }
+            }
         } header: {
             Text("Appearance")
         } footer: {
-            Hint("Applies right away, without Save.")
+            Hint("Applies right away, without Save. Follow how it opens: under the menu bar icon after a click, centred on the screen with the pointer after the keyboard shortcut. The position applies the next time the panel opens.")
         }
 
         Section {
