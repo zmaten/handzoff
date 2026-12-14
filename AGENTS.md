@@ -214,7 +214,9 @@ Architecture rules worth keeping:
    paths also accepted). Context defaults under the root too.
  - **Settings is a regular window** (`SettingsWindow`, gear / ⌘,), not a
    sheet: it outlives the panel, which closes when it opens (the panel floats
-   above normal windows). Edits live in a `SettingsModel` draft until Save;
+   above normal windows). Laid out like System Settings: a `NavigationSplitView`
+   with a searchable sidebar, and the title plus Revert/Save bridged into the
+   window toolbar (`sceneBridgingOptions`). Edits live in a `SettingsModel` draft until Save;
    closing with unsaved changes asks. Panel opacity and the global shortcut
    apply at once. `HANDZOFF_SNAPSHOT_SETTINGS=<png>` (autotest) renders every
    pane as `<png-base>-<pane>.png`; `HANDZOFF_SNAPSHOT_SETTINGS_PANE` picks one.

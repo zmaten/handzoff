@@ -331,20 +331,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let only = environment["HANDZOFF_SNAPSHOT_SETTINGS_PANE"].flatMap(SettingsPane.init(rawValue:))
         let base = (path as NSString).deletingPathExtension
         for pane in only.map({ [$0] }) ?? SettingsPane.allCases {
-            let view = SettingsView(model: SettingsModel(store: store), pane: pane)
-                .frame(width: 760, height: 560)
-                .background(Color(nsColor: .windowBackgroundColor))
-            let hosting = NSHostingView(rootView: view)
-            hosting.appearance = NSAppearance(named: .darkAqua)
-            hosting.frame = NSRect(x: 0, y: 0, width: 760, height: 560)
-            let window = NSWindow(contentRect: hosting.frame, styleMask: [.borderless],
-                                  backing: .buffered, defer: false)
-            window.contentView = hosting
+            let window = SettingsWindow.makeWindow(model: SettingsModel(store: store), pane: pane)
+            window.appearance = NSAppearance(named: .darkAqua)
             window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
             window.orderFront(nil)
-            hosting.layoutSubtreeIfNeeded()
-            guard let rep = hosting.bitmapImageRepForCachingDisplay(in: hosting.bounds) else { continue }
-            hosting.cacheDisplay(in: hosting.bounds, to: rep)
+            // let the toolbar and the split view settle before drawing
+            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+            // the frame view draws the titlebar and toolbar too
+            guard let frame = window.contentView?.superview,
+                  let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else { continue }
+            frame.cacheDisplay(in: frame.bounds, to: rep)
             let out = "\(base)-\(pane.rawValue).png"
             try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
             window.orderOut(nil)

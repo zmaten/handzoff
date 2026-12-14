@@ -18,14 +18,7 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
             return
         }
         let model = SettingsModel(store: store)
-        let hosting = NSHostingController(rootView: SettingsView(model: model))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
-                              backing: .buffered, defer: false)
-        window.title = "Handzoff Settings"
-        window.contentViewController = hosting
-        window.setContentSize(NSSize(width: 760, height: 560))
-        window.contentMinSize = NSSize(width: 680, height: 460)
+        let window = Self.makeWindow(model: model)
         window.isReleasedWhenClosed = false
         window.delegate = self
         // an accessory app's windows stay behind other apps' unless they ask
@@ -38,6 +31,23 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
         // a new window focuses its first text field; opening Settings should
         // not put the caret in "Workspace root"
         DispatchQueue.main.async { window.makeFirstResponder(nil) }
+    }
+
+    /// The window and its content; the autotest snapshot renders the same.
+    static func makeWindow(model: SettingsModel, pane: SettingsPane = .general) -> NSWindow {
+        let hosting = NSHostingController(rootView: SettingsView(model: model, pane: pane))
+        // the pane's title and the Revert/Save buttons go to the window's
+        // toolbar, as in System Settings
+        if #available(macOS 14.0, *) { hosting.sceneBridgingOptions = [.title, .toolbars] }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 560),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.title = "Handzoff Settings"
+        window.toolbarStyle = .unified
+        window.contentViewController = hosting
+        window.setContentSize(NSSize(width: 760, height: 560))
+        window.contentMinSize = NSSize(width: 700, height: 480)
+        return window
     }
 
     private func bringToFront(_ window: NSWindow) {

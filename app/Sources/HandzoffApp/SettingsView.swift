@@ -19,21 +19,46 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .general: "gearshape"
-        case .board: "rectangle.stack"
-        case .repositories: "folder"
+        case .general: "gearshape.fill"
+        case .board: "square.stack.3d.up.fill"
+        case .repositories: "folder.fill"
         case .agents: "sparkles"
-        case .keyboard: "keyboard"
+        case .keyboard: "keyboard.fill"
+        }
+    }
+
+    /// Words the sidebar search matches besides the title.
+    var keywords: [String] {
+        switch self {
+        case .general: ["workspace", "context", "editor", "opacity", "appearance", "version", "config"]
+        case .board: ["sections", "jql", "jira", "settled", "status", "query"]
+        case .repositories: ["repo", "project", "map", "git"]
+        case .agents: ["prompt", "parallel", "interval", "template", "analyze", "implement", "test"]
+        case .keyboard: ["shortcut", "hotkey", "keys"]
+        }
+    }
+
+    /// Tile colour, System Settings style: one hue per pane.
+    var tint: Color {
+        switch self {
+        case .general: Color(nsColor: .systemGray)
+        case .board: .blue
+        case .repositories: .orange
+        case .agents: .purple
+        case .keyboard: .teal
         }
     }
 }
 
-/// Root of the Settings window (`SettingsWindow`): a sidebar of panes and a
-/// grouped form, with Revert and Save under every pane. Values are kept in
-/// a draft until Save, except panel opacity and the global shortcut.
+/// Root of the Settings window (`SettingsWindow`), laid out like System
+/// Settings: a searchable sidebar of panes with coloured tiles, the pane's
+/// name in the toolbar, a grouped form. Revert and Save sit in the toolbar;
+/// values are a draft until Save, except panel opacity and the global
+/// shortcut.
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
     @UState private var pane: SettingsPane?
+    @UState private var search = ""
 
     init(model: SettingsModel, pane: SettingsPane = .general) {
         self.model = model
@@ -41,55 +66,56 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            List(SettingsPane.allCases, selection: $pane) { pane in
-                Label(pane.title, systemImage: pane.symbol)
-                    .tag(pane)
+        NavigationSplitView {
+            List(shownPanes, selection: $pane) { item in
+                SidebarRow(pane: item, unsaved: model.isDirty(item))
+                    .tag(item)
             }
             .listStyle(.sidebar)
-            .frame(width: 180)
-
-            Divider()
-
-            VStack(spacing: 0) {
-                Form {
-                    switch pane ?? .general {
-                    case .general: GeneralPane(model: model)
-                    case .board: BoardPane(model: model)
-                    case .repositories: RepositoriesPane(model: model)
-                    case .agents: AgentsPane(model: model)
-                    case .keyboard: KeyboardPane()
-                    }
+            .searchable(text: $search, placement: .sidebar)
+            .frame(minWidth: 215)
+            .navigationSplitViewColumnWidth(min: 215, ideal: 215, max: 260)
+            .modifier(NoSidebarToggle())
+        } detail: {
+            Form {
+                switch current {
+                case .general: GeneralPane(model: model)
+                case .board: BoardPane(model: model)
+                case .repositories: RepositoriesPane(model: model)
+                case .agents: AgentsPane(model: model)
+                case .keyboard: KeyboardPane()
                 }
-                .formStyle(.grouped)
-
-                Divider()
-                footer
+            }
+            .formStyle(.grouped)
+            .navigationTitle(current.title)
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button("Revert") { model.revert() }
+                        .disabled(!model.isDirty)
+                        .help("Discard unsaved changes")
+                    Button("Save") { model.save() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut("s", modifiers: .command)
+                        .disabled(!model.isDirty)
+                        .help("Sections refresh right away; agent settings apply to the next launch")
+                }
             }
         }
-        .frame(minWidth: 680, minHeight: 460)
+        .frame(minWidth: 700, minHeight: 480)
+        .onChange(of: search) { _ in
+            // the first match follows the search, as in System Settings
+            if let first = shownPanes.first, !shownPanes.contains(current) { pane = first }
+        }
     }
 
-    private var footer: some View {
-        HStack(spacing: 10) {
-            Button("Edit config.env") { model.store.openConfigFile() }
-                .buttonStyle(.link)
-                .help("Values saved here are overrides in the engine state; config.env itself is never rewritten.")
-            Spacer()
-            Text(model.isDirty ? "Unsaved changes" : "Agent settings apply to the next launch")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            Button("Revert") { model.revert() }
-                .disabled(!model.isDirty)
-            Button("Save") { model.save() }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut("s", modifiers: .command)
-                .disabled(!model.isDirty)
+    private var current: SettingsPane { pane ?? .general }
+
+    private var shownPanes: [SettingsPane] {
+        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !query.isEmpty else { return SettingsPane.allCases }
+        return SettingsPane.allCases.filter { item in
+            item.title.lowercased().contains(query) || item.keywords.contains { $0.contains(query) }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
     }
 
     /// `git describe` output such as `v2.0.0-1-g9beca5e` reads as a broken
@@ -106,6 +132,42 @@ struct SettingsView: View {
     }
 }
 
+/// System Settings has no button to fold its sidebar away.
+private struct NoSidebarToggle: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 14.0, *) {
+            content.toolbar(removing: .sidebarToggle)
+        } else {
+            content
+        }
+    }
+}
+
+/// One sidebar entry: a coloured tile, the pane's name, and a dot while
+/// the pane has unsaved edits.
+private struct SidebarRow: View {
+    let pane: SettingsPane
+    let unsaved: Bool
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: pane.symbol)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 20, height: 20)
+                .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                    .fill(pane.tint.gradient))
+            Text(pane.title)
+            Spacer(minLength: 4)
+            Circle()
+                .fill(Color.accentColor)
+                .frame(width: 6, height: 6)
+                .opacity(unsaved ? 1 : 0)
+                .help("Unsaved changes")
+        }
+    }
+}
+
 /// Small grey explanation under a form row.
 private struct Hint: View {
     let text: String
@@ -114,6 +176,7 @@ private struct Hint: View {
         Text(text)
             .font(.caption)
             .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -165,10 +228,22 @@ private struct GeneralPane: View {
             Hint("Applies right away, without Save.")
         }
 
-        Section("About") {
+        Section {
             LabeledContent("Version", value: SettingsView.displayVersion)
-            LabeledContent("Config file", value: AppPaths.configFile)
-                .textSelection(.enabled)
+            LabeledContent("Config file") {
+                HStack {
+                    Text(AppPaths.configFile)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Button("Edit…") { model.store.openConfigFile() }
+                }
+            }
+        } header: {
+            Text("About")
+        } footer: {
+            Hint("Values saved here are overrides in the engine state; config.env itself is never rewritten.")
         }
     }
 }
@@ -268,7 +343,7 @@ private struct AgentsPane: View {
         } header: {
             Text("Agent prompts")
         } footer: {
-            Hint("$KEY stands for the ticket key.")
+            Hint("$KEY stands for the ticket key. Agent settings apply to the next agent launch.")
         }
 
         Section {

@@ -54,6 +54,26 @@ final class SettingsModel: ObservableObject {
 
     var isDirty: Bool { draft != saved }
 
+    /// Whether the fields shown in one pane differ from what is saved.
+    func isDirty(_ pane: SettingsPane) -> Bool {
+        let d = draft, s = saved
+        switch pane {
+        case .general:
+            return d.workspaceRoot != s.workspaceRoot || d.contextDir != s.contextDir
+                || d.editorApp != s.editorApp
+        case .board:
+            return d.settledStatuses != s.settledStatuses || d.sections != s.sections
+        case .repositories:
+            return d.repoMap != s.repoMap
+        case .agents:
+            return d.maxParallel != s.maxParallel || d.pollInterval != s.pollInterval
+                || d.agentPrompt != s.agentPrompt || d.analyzePrompt != s.analyzePrompt
+                || d.testPrompt != s.testPrompt || d.promptTemplates != s.promptTemplates
+        case .keyboard:
+            return false
+        }
+    }
+
     /// Picks up values changed elsewhere (config.env, Raycast) while nothing
     /// is being edited.
     func reloadIfClean() {
