@@ -198,6 +198,11 @@ Architecture rules worth keeping:
   crash report, and `log show` has launchd's "exited due to SIGKILL | sent by
   …". `install.sh` therefore launches with `env -i`. Check that line before
   suspecting the code (`/usr/bin/log`: zsh has a `log` builtin).
+- **The linker stamps the deployment target (13.0) as the SDK version**
+  unless told otherwise, and macOS then runs the app in compatibility mode:
+  no Liquid Glass toolbars or controls, no scroll edge blur. `build-app.sh`
+  passes the real SDK (`-platform_version macos 13.0 $(xcrun --show-sdk-version)`);
+  check with `otool -l … | grep -A4 LC_BUILD_VERSION`.
 - `build-app.sh` aborts silently on compile errors — always confirm the
   "built:" line before launching
 - `UNUserNotificationCenter` requires a bundle; bare SPM binary must guard

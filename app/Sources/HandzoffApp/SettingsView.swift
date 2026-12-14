@@ -240,7 +240,11 @@ private struct GlassCapsule: ViewModifier {
 /// Lets the form show through the toolbar instead of under a solid bar.
 private struct ClearToolbar: ViewModifier {
     func body(content: Content) -> some View {
-        if #available(macOS 15.0, *) {
+        if #available(macOS 26.0, *) {
+            // no solid bar, but content scrolling under the toolbar fades
+            // and blurs, as in System Settings
+            content.scrollEdgeEffectStyle(.soft, for: .top)
+        } else if #available(macOS 15.0, *) {
             content.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         } else {
             content
