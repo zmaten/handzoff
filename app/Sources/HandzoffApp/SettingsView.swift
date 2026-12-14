@@ -20,7 +20,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .general: "gearshape.fill"
-        case .board: "square.stack.3d.up.fill"
+        case .board: "list.bullet"
         case .repositories: "folder.fill"
         case .agents: "sparkles"
         case .keyboard: "keyboard.fill"
