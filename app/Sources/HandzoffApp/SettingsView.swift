@@ -131,15 +131,12 @@ struct SettingsView: View {
             .modifier(ClearToolbar())
             .navigationTitle(current.title)
             .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button("Revert") { model.revert() }
-                        .disabled(!model.isDirty)
-                        .help("Discard unsaved changes")
-                    Button("Save") { model.save() }
-                        .buttonStyle(.borderedProminent)
-                        .keyboardShortcut("s", modifiers: .command)
-                        .disabled(!model.isDirty)
-                        .help("Sections refresh right away; agent settings apply to the next launch")
+                if #available(macOS 26.0, *) {
+                    // the capsules are glass themselves; no shared bar around them
+                    ToolbarItem(placement: .primaryAction) { saveButtons }
+                        .sharedBackgroundVisibility(.hidden)
+                } else {
+                    ToolbarItem(placement: .primaryAction) { saveButtons }
                 }
             }
         }
@@ -147,6 +144,18 @@ struct SettingsView: View {
         .onChange(of: search) { _ in
             // the first match follows the search, as in System Settings
             if let first = shownPanes.first, !shownPanes.contains(current) { model.pane = first }
+        }
+    }
+
+    /// Revert and Save as compact capsules: the toolbar's own buttons are
+    /// as tall as its glass bar.
+    private var saveButtons: some View {
+        HStack(spacing: 6) {
+            CapsuleButton(title: "Revert", prominent: false, enabled: model.isDirty) { model.revert() }
+                .help("Discard unsaved changes")
+            CapsuleButton(title: "Save", prominent: true, enabled: model.isDirty) { model.save() }
+                .keyboardShortcut("s", modifiers: .command)
+                .help("Sections refresh right away; agent settings apply to the next launch")
         }
     }
 
@@ -248,6 +257,43 @@ private struct ClearToolbar: ViewModifier {
             content.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         } else {
             content
+        }
+    }
+}
+
+/// A small toolbar button in Liquid Glass (a plain fill before macOS 26);
+/// the prominent one is tinted with the accent colour.
+private struct CapsuleButton: View {
+    let title: String
+    let prominent: Bool
+    let enabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.callout.weight(prominent ? .semibold : .regular))
+                .foregroundStyle(prominent && enabled ? Color.white : Color.primary)
+                .padding(.horizontal, 12)
+                .frame(height: 24)
+                .modifier(CapsuleFill(prominent: prominent && enabled))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.45)
+    }
+}
+
+private struct CapsuleFill: ViewModifier {
+    let prominent: Bool
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.glassEffect(prominent ? .regular.tint(.accentColor).interactive() : .regular.interactive(),
+                                in: Capsule())
+        } else {
+            content.background(Capsule().fill(prominent ? Color.accentColor : Color.primary.opacity(0.1)))
         }
     }
 }
