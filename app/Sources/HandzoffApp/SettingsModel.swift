@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import HandzoffCore
 
 /// What the Settings window edits, as one value: comparing it with the
@@ -16,6 +17,18 @@ struct SettingsDraft: Equatable {
     var agentPrompt = ""
     var analyzePrompt = ""
     var testPrompt = ""
+    /// The engine settings the app passes through without using them itself
+    /// (`SettingsDraft.passThrough`): pull requests, reviews, test stack,
+    /// sandbox, base branch. Flags are stored as "1" / "0".
+    var engine: [EngineOverride: String] = [:]
+    var jira = TrackerAccount()
+
+    static let passThrough: [EngineOverride] = [
+        .baseBranch, .sandboxWriteDirs, .agentReadDirs,
+        .testStackUp, .testStackDown, .testStackPortFirst, .testStackPortLast,
+        .prTitle, .prDraft, .prJiraLink, .prJiraStatus, .prCleanupMerged,
+        .prFixPrompt, .prReviewPrompt, .prListFilter, .reviewPrompt, .reviewAnyAuthor,
+    ]
 
     @MainActor
     init(store: Store) {
@@ -31,18 +44,26 @@ struct SettingsDraft: Equatable {
         agentPrompt = store.config.agentPrompt
         analyzePrompt = store.config.analyzePrompt
         testPrompt = store.config.testPrompt
+        for setting in Self.passThrough { engine[setting] = store.config.engine[setting] ?? "" }
+        jira = TrackerAccount(jiraFrom: store.config)
     }
 }
 
 /// Holds the Settings window's draft, so the window can ask about unsaved
-/// changes before it closes. Panel opacity and the global shortcut are not
-/// part of it: they apply right away through UserDefaults.
+/// changes before it closes. Panel opacity, the global shortcut, the model
+/// and notification switches are not part of it: they apply right away.
 @MainActor
 final class SettingsModel: ObservableObject {
     @Published var draft: SettingsDraft
     @Published private(set) var saved: SettingsDraft
+    /// The pane the sidebar has selected.
+    @Published var pane: SettingsPane? = .general
     /// Results of "Test query", by section.
     @Published var sectionTests: [UUID: String] = [:]
+    /// Result of the Accounts pane's connection check.
+    @Published var connectionTest: String?
+    /// Why the last save could not write everything, shown in Accounts.
+    @Published var saveError: String?
     let store: Store
 
     init(store: Store) {
@@ -57,20 +78,62 @@ final class SettingsModel: ObservableObject {
     /// Whether the fields shown in one pane differ from what is saved.
     func isDirty(_ pane: SettingsPane) -> Bool {
         let d = draft, s = saved
+        let engine = SettingsDraft.passThrough.contains { setting in
+            Self.pane(of: setting) == pane && d.engine[setting] != s.engine[setting]
+        }
         switch pane {
         case .general:
             return d.workspaceRoot != s.workspaceRoot || d.contextDir != s.contextDir
                 || d.editorApp != s.editorApp
+        case .accounts:
+            return d.jira != s.jira
         case .board:
             return d.settledStatuses != s.settledStatuses || d.sections != s.sections
         case .repositories:
-            return d.repoMap != s.repoMap
+            return d.repoMap != s.repoMap || engine
         case .agents:
             return d.maxParallel != s.maxParallel || d.pollInterval != s.pollInterval
                 || d.agentPrompt != s.agentPrompt || d.analyzePrompt != s.analyzePrompt
-                || d.testPrompt != s.testPrompt || d.promptTemplates != s.promptTemplates
-        case .keyboard:
+                || d.promptTemplates != s.promptTemplates || engine
+        case .testing:
+            return d.testPrompt != s.testPrompt || engine
+        case .pullRequests:
+            return engine
+        case .notifications, .keyboard:
             return false
+        }
+    }
+
+    /// The pane that shows a pass-through engine setting.
+    static func pane(of setting: EngineOverride) -> SettingsPane {
+        switch setting {
+        case .baseBranch: .repositories
+        case .sandboxWriteDirs, .agentReadDirs: .agents
+        case .testStackUp, .testStackDown, .testStackPortFirst, .testStackPortLast: .testing
+        default: .pullRequests
+        }
+    }
+
+    /// A text field bound to a pass-through engine setting.
+    func text(_ setting: EngineOverride) -> Binding<String> {
+        Binding(get: { self.draft.engine[setting] ?? "" },
+                set: { self.draft.engine[setting] = $0 })
+    }
+
+    /// A switch bound to a "1" / "0" engine setting.
+    func flag(_ setting: EngineOverride) -> Binding<Bool> {
+        Binding(get: { self.draft.engine[setting] != "0" },
+                set: { self.draft.engine[setting] = $0 ? "1" : "0" })
+    }
+
+    /// Checks the account as typed, before it is saved.
+    func testConnection() async {
+        connectionTest = "Connecting…"
+        do {
+            let name = try await JiraService.whoAmI(draft.jira)
+            connectionTest = "✓ Signed in as \(name)"
+        } catch {
+            connectionTest = "✗ \(error.localizedDescription)"
         }
     }
 
@@ -99,7 +162,15 @@ final class SettingsModel: ObservableObject {
             .agentPrompt: d.agentPrompt,
             .analyzePrompt: d.analyzePrompt,
             .testPrompt: d.testPrompt,
-        ])
+        ].merging(d.engine.map { setting, value in
+            (setting, setting.isFolderList ? Config.folderList(value) : value)
+        }) { current, _ in current })
+        saveError = nil
+        if d.jira != saved.jira {
+            do { try store.saveTrackerAccount(.jira, d.jira) } catch {
+                saveError = "Could not write the credentials file: \(error.localizedDescription)"
+            }
+        }
         store.saveEditorApp(d.editorApp)
         store.sections = d.sections
             .map {

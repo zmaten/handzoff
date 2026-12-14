@@ -221,6 +221,19 @@ Architecture rules worth keeping:
    apply at once. `open handzoff://settings` opens it (Raycast, or a live
    check with `screencapture -l`). `HANDZOFF_SNAPSHOT_SETTINGS=<png>` (autotest) renders every
    pane as `<png-base>-<pane>.png`; `HANDZOFF_SNAPSHOT_SETTINGS_PANE` picks one.
+ - **Settings panes** (`SettingsPane`, grouped in the sidebar): General,
+   Accounts, Notifications, Keyboard | Board, Repositories | Agents, Testing,
+   Pull Requests. Engine variables the app only passes through (PR, review,
+   test stack, sandbox, base branch) live in `SettingsDraft.passThrough`;
+   `EngineOverride.engineDefault` mirrors the engine's `${VAR:-default}` so
+   saving an untouched value leaves no override, and folder lists are
+   stored expanded (`Config.folderList`: the engine expands only `~`). A new
+   one needs its name in the engine's `_override` loop too (the core test
+   reads that loop). Accounts are per tracker (`WorkTracker`, Jira today; a
+   new tracker is a new case) and are written to `JIRA_CREDS_FILE`
+   (`EnvFile`, mode 600), never to `config.env`. Notifications have one
+   switch per `NotificationKind` (UserDefaults `notify.<kind>`), checked in
+   `Notifier`.
  - **App Settings overrides:** the app's Settings window edits every config
    var (workspace root, context dir, MAX_PARALLEL, POLL_INTERVAL,
    AGENT/ANALYZE/TEST_PROMPT, the whole REPO_MAP as `PROJECT=repoA,repoB`
@@ -300,12 +313,12 @@ DONE:
   `pr-review` hand failing checks and review threads to the agent. Click-only:
   agents never push. Settings: `PR_TITLE`, `PR_DRAFT`, `PR_JIRA_LINK`,
   `PR_JIRA_STATUS`, `PR_CLEANUP_MERGED`, `PR_FIX_PROMPT`, `PR_REVIEW_PROMPT`
-  (config.env only, not in the Settings window yet).
+  (Settings → Pull Requests).
 
 - ✅ PRs tab, phase 1: `handzoff pr-list` → `state/pr-list.json`; the tab lists
   pull requests to review and the user's own, each led by what needs the user;
   a row opens the pull request, its chip finds the ticket; a new review request
-  is announced. `PR_LIST_FILTER` narrows the search (config.env only).
+  is announced. `PR_LIST_FILTER` narrows the search (Settings → Pull Requests).
 
 - ✅ PRs tab, agent review: `handzoff review OWNER/REPO#N` → `state/reviews.json`;
   a row to review has a sparkles button, a chip with the findings count once
@@ -313,7 +326,7 @@ DONE:
   ("Copy as Markdown" hands them to the user's own review). Findings from
   before the author's last push are marked and offer a new run. A review is
   discarded when its pull request closes (`reviews_cleanup`, after `pr-list`).
-  `REVIEW_PROMPT`, `REVIEW_ANY_AUTHOR` (config.env only).
+  `REVIEW_PROMPT`, `REVIEW_ANY_AUTHOR` (Settings → Pull Requests).
   `HANDZOFF_SNAPSHOT_SHEET_KEY=rv_acme_api-13` renders the findings sheet
   (`rv_acme_web-16`: its posted state).
 - ✅ PRs tab, posting a review: the sheet has a checkbox per finding and for

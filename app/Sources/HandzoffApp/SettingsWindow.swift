@@ -11,13 +11,15 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var model: SettingsModel?
 
-    func show(store: Store) {
+    func show(store: Store, pane: SettingsPane? = nil) {
         if let window, let model {
             model.reloadIfClean()
+            if let pane { model.pane = pane }
             bringToFront(window)
             return
         }
         let model = SettingsModel(store: store)
+        if let pane { model.pane = pane }
         let window = Self.makeWindow(model: model)
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -34,8 +36,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
     }
 
     /// The window and its content; the autotest snapshot renders the same.
-    static func makeWindow(model: SettingsModel, pane: SettingsPane = .general) -> NSWindow {
-        let hosting = NSHostingController(rootView: SettingsView(model: model, pane: pane))
+    static func makeWindow(model: SettingsModel) -> NSWindow {
+        let hosting = NSHostingController(rootView: SettingsView(model: model))
         // the pane's title and the Revert/Save buttons go to the window's
         // toolbar, as in System Settings
         if #available(macOS 14.0, *) { hosting.sceneBridgingOptions = [.title, .toolbars] }

@@ -138,7 +138,7 @@ extension Store {
     /// An agent review finished: one notification per pull request.
     func announceReview(_ record: ReviewRecord?) {
         guard let record, let findings = record.findings else { return }
-        notifier.postReview(id: "agent-" + record.target, title: "Agent review ready: \(record.reference)",
+        notifier.postReview(.agentReview, id: "agent-" + record.target, title: "Agent review ready: \(record.reference)",
                             body: "\(findings.verdict.label) · \(findings.countLabel) · \(record.title)",
                             url: record.url)
     }

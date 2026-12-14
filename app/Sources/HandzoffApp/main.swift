@@ -44,7 +44,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where !RaycastBridge.handle(url, store: store) {
             if url.host == "open", panel?.isVisible != true { togglePanel() }
-            if url.host == "settings" { openSettings() }
+            if url.host == "settings" {
+                // handzoff://settings?pane=testing opens one pane
+                let pane = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                    .first { $0.name == "pane" }?.value.flatMap(SettingsPane.init(rawValue:))
+                hidePanel()
+                SettingsWindow.shared.show(store: store, pane: pane)
+            }
         }
     }
 
@@ -332,7 +338,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let only = environment["HANDZOFF_SNAPSHOT_SETTINGS_PANE"].flatMap(SettingsPane.init(rawValue:))
         let base = (path as NSString).deletingPathExtension
         for pane in only.map({ [$0] }) ?? SettingsPane.allCases {
-            let window = SettingsWindow.makeWindow(model: SettingsModel(store: store), pane: pane)
+            let model = SettingsModel(store: store)
+            model.pane = pane
+            let window = SettingsWindow.makeWindow(model: model)
             window.appearance = NSAppearance(named: .darkAqua)
             window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
             window.orderFront(nil)

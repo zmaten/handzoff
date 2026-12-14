@@ -1,29 +1,47 @@
 import SwiftUI
 import HandzoffCore
 
-/// The categories in the Settings window's sidebar.
+/// The categories in the Settings window's sidebar, in sidebar order.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, board, repositories, agents, keyboard
+    case general, accounts, notifications, keyboard
+    case board, repositories
+    case agents, testing, pullRequests
 
     var id: String { rawValue }
+
+    /// Sidebar groups, separated by a gap as in System Settings: the app,
+    /// where tickets come from, what agents do with them.
+    static let groups: [[SettingsPane]] = [
+        [.general, .accounts, .notifications, .keyboard],
+        [.board, .repositories],
+        [.agents, .testing, .pullRequests],
+    ]
 
     var title: String {
         switch self {
         case .general: "General"
+        case .accounts: "Accounts"
+        case .notifications: "Notifications"
+        case .keyboard: "Keyboard"
         case .board: "Board"
         case .repositories: "Repositories"
         case .agents: "Agents"
-        case .keyboard: "Keyboard"
+        case .testing: "Testing"
+        case .pullRequests: "Pull Requests"
         }
     }
 
     var symbol: String {
         switch self {
         case .general: "gearshape.fill"
+        case .accounts: "person.crop.circle.fill"
+        case .notifications: "bell.badge.fill"
+        case .keyboard: "keyboard.fill"
         case .board: "list.bullet"
         case .repositories: "folder.fill"
         case .agents: "sparkles"
-        case .keyboard: "keyboard.fill"
+        case .testing: "checkmark.seal.fill"
+        case .pullRequests: "arrow.triangle.pull"
         }
     }
 
@@ -31,10 +49,15 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var keywords: [String] {
         switch self {
         case .general: ["workspace", "context", "editor", "opacity", "appearance", "version", "config"]
-        case .board: ["sections", "jql", "jira", "settled", "status", "query"]
-        case .repositories: ["repo", "project", "map", "git"]
-        case .agents: ["prompt", "parallel", "interval", "template", "analyze", "implement", "test"]
+        case .accounts: ["jira", "linear", "token", "email", "site", "login", "credentials", "tracker"]
+        case .notifications: ["alert", "announce", "notify", "banner"]
         case .keyboard: ["shortcut", "hotkey", "keys"]
+        case .board: ["sections", "jql", "jira", "settled", "status", "query"]
+        case .repositories: ["repo", "project", "map", "git", "branch", "base"]
+        case .agents: ["prompt", "parallel", "interval", "template", "analyze", "implement", "model",
+                       "sandbox", "cache", "read", "write"]
+        case .testing: ["test", "stack", "port", "docker", "server"]
+        case .pullRequests: ["pr", "github", "draft", "review", "checks", "merge", "filter"]
         }
     }
 
@@ -42,11 +65,15 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var tint: Color {
         switch self {
         case .general: Color(nsColor: .systemGray)
+        case .accounts: .cyan
+        case .notifications: .red
+        // darker than General's grey, so the two stay apart
+        case .keyboard: Color(white: 0.38)
         case .board: .blue
         case .repositories: .orange
         case .agents: .green
-        // darker than General's grey, so the two stay apart
-        case .keyboard: Color(white: 0.38)
+        case .testing: .yellow
+        case .pullRequests: Color(nsColor: .systemBrown)
         }
     }
 }
@@ -58,19 +85,23 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 /// shortcut.
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
-    @UState private var pane: SettingsPane?
     @UState private var search = ""
 
-    init(model: SettingsModel, pane: SettingsPane = .general) {
+    init(model: SettingsModel) {
         self.model = model
-        _pane = UState(initialValue: pane)
     }
 
     var body: some View {
         NavigationSplitView {
-            List(shownPanes, selection: $pane) { item in
-                SidebarRow(pane: item, unsaved: model.isDirty(item))
-                    .tag(item)
+            List(selection: $model.pane) {
+                ForEach(shownGroups, id: \.self) { group in
+                    Section {
+                        ForEach(group) { item in
+                            SidebarRow(pane: item, unsaved: model.isDirty(item))
+                                .tag(item)
+                        }
+                    }
+                }
             }
             .listStyle(.sidebar)
             .safeAreaInset(edge: .top, spacing: 0) {
@@ -86,10 +117,14 @@ struct SettingsView: View {
             Form {
                 switch current {
                 case .general: GeneralPane(model: model)
+                case .accounts: AccountsPane(model: model)
+                case .notifications: NotificationsPane()
+                case .keyboard: KeyboardPane()
                 case .board: BoardPane(model: model)
                 case .repositories: RepositoriesPane(model: model)
-                case .agents: AgentsPane(model: model)
-                case .keyboard: KeyboardPane()
+                case .agents: AgentsPane(model: model, store: model.store)
+                case .testing: TestingPane(model: model)
+                case .pullRequests: PullRequestsPane(model: model)
                 }
             }
             .formStyle(.grouped)
@@ -111,11 +146,17 @@ struct SettingsView: View {
         .frame(minWidth: 700, minHeight: 480)
         .onChange(of: search) { _ in
             // the first match follows the search, as in System Settings
-            if let first = shownPanes.first, !shownPanes.contains(current) { pane = first }
+            if let first = shownPanes.first, !shownPanes.contains(current) { model.pane = first }
         }
     }
 
-    private var current: SettingsPane { pane ?? .general }
+    private var current: SettingsPane { model.pane ?? .general }
+
+    private var shownGroups: [[SettingsPane]] {
+        SettingsPane.groups
+            .map { $0.filter(shownPanes.contains) }
+            .filter { !$0.isEmpty }
+    }
 
     private var shownPanes: [SettingsPane] {
         let query = search.trimmingCharacters(in: .whitespaces).lowercased()
@@ -265,9 +306,19 @@ private struct Editor: View {
     @Binding var text: String
     var height: CGFloat = 60
     var monospaced = false
+    /// Shown while the text is empty.
+    var placeholder = ""
 
     var body: some View {
         TextEditor(text: $text)
+            .overlay(alignment: .topLeading) {
+                Text(placeholder)
+                    .font(monospaced ? .body.monospaced() : .body)
+                    .foregroundStyle(.tertiary)
+                    .padding(.leading, 5)
+                    .allowsHitTesting(false)
+                    .opacity(text.isEmpty ? 1 : 0)
+            }
             .font(monospaced ? .body.monospaced() : .body)
             .scrollContentBackground(.hidden)
             .padding(4)
@@ -402,26 +453,59 @@ private struct RepositoriesPane: View {
         } footer: {
             Hint("One Jira project per line: PROJECT=repoA,repoB. Repos are folder names under the workspace root, or absolute paths. The first one holds the ticket context.")
         }
+
+        Section {
+            TextField("Base branch", text: model.text(.baseBranch), prompt: Text("dev, main or master"))
+        } footer: {
+            Hint("Ticket branches are cut from it. Empty: the first of dev, main and master that exists.")
+        }
     }
 }
 
 private struct AgentsPane: View {
     @ObservedObject var model: SettingsModel
+    @ObservedObject var store: Store
 
     var body: some View {
-        Section("Limits") {
+        Section {
+            LabeledContent("Model") {
+                ModelPickerButton(title: store.selectedModel,
+                                  name: store.modelNames[store.selectedModel]) { view in
+                    ModelPickerPresenter.shared.present(
+                        from: view,
+                        available: store.availableModels,
+                        recent: store.recentModels,
+                        current: store.selectedModel,
+                        names: store.modelNames,
+                        onSelect: { store.selectModel($0) }
+                    )
+                }
+                .fixedSize()
+            }
             TextField("Max parallel agents", text: $model.draft.maxParallel, prompt: Text("3"))
             TextField("Watch interval (seconds)", text: $model.draft.pollInterval, prompt: Text("300"))
+        } header: {
+            Text("Runs")
+        } footer: {
+            Hint("The model applies right away, as in the panel's footer. A model from a custom provider needs a provider block in ~/.config/opencode/opencode.jsonc.")
+        }
+
+        Section {
+            TextField("Extra writable folders", text: model.text(.sandboxWriteDirs), prompt: Text("~/.cargo, ~/.gradle"))
+            TextField("Extra readable folders", text: model.text(.agentReadDirs), prompt: Text("~/other-code"))
+        } header: {
+            Text("Sandbox")
+        } footer: {
+            Hint("Comma separated. Agents read anywhere but write only in the ticket's worktrees, temp folders, ~/.npm and ~/.nuget; add your toolchain's caches, or builds fail. Readable folders are read without asking, besides the workspace root.")
         }
 
         Section {
             prompt("Analyze", $model.draft.analyzePrompt)
             prompt("Implement", $model.draft.agentPrompt)
-            prompt("Test", $model.draft.testPrompt)
         } header: {
             Text("Agent prompts")
         } footer: {
-            Hint("$KEY stands for the ticket key. Agent settings apply to the next agent launch.")
+            Hint("$KEY stands for the ticket key. The test prompt is under Testing. Agent settings apply to the next agent launch.")
         }
 
         Section {
@@ -456,6 +540,166 @@ private struct AgentsPane: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
             Editor(text: text, height: 120)
+        }
+    }
+}
+
+/// Where tickets come from. One section per tracker (`WorkTracker`): Jira
+/// today, others as they are added.
+private struct AccountsPane: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        ForEach(WorkTracker.allCases) { tracker in
+            switch tracker {
+            case .jira: jira
+            }
+        }
+    }
+
+    private var credsFile: String { model.store.config.credsFile }
+
+    @ViewBuilder private var jira: some View {
+        Section {
+            TextField("Site", text: $model.draft.jira.site, prompt: Text("your-company.atlassian.net"))
+            TextField("Email", text: $model.draft.jira.email, prompt: Text("you@example.com"))
+            SecureField("API token", text: $model.draft.jira.token, prompt: Text("Required"))
+            HStack {
+                Button("Test connection") { Task { await model.testConnection() } }
+                    .disabled(!model.draft.jira.isComplete)
+                if let result = model.connectionTest {
+                    Text(result)
+                        .font(.callout)
+                        .foregroundStyle(result.hasPrefix("✓") ? .green : result.hasPrefix("✗") ? .red : .secondary)
+                        .lineLimit(2)
+                }
+                Spacer()
+                if let help = WorkTracker.jira.tokenHelp {
+                    Link("Create a token…", destination: help)
+                }
+            }
+            if let error = model.saveError {
+                Text(error).font(.callout).foregroundStyle(.red)
+            }
+        } header: {
+            Text(WorkTracker.jira.title)
+        } footer: {
+            Hint(credsFile.isEmpty
+                 ? "config.env names no JIRA_CREDS_FILE, so the account can only be changed there."
+                 : "Saved to \(credsFile), readable only by you. The engine and ticket downloads read it on their next run.")
+        }
+        .disabled(credsFile.isEmpty)
+    }
+}
+
+/// One switch per kind of notification; they apply right away.
+private struct NotificationsPane: View {
+    var body: some View {
+        Section {
+            ForEach(NotificationKind.allCases) { kind in
+                NotificationToggle(kind: kind)
+            }
+        } footer: {
+            Hint("Applies right away, without Save. Banners also follow System Settings → Notifications → Handzoff.")
+        }
+    }
+}
+
+private struct NotificationToggle: View {
+    let kind: NotificationKind
+    @AppStorage private var enabled: Bool
+
+    init(kind: NotificationKind) {
+        self.kind = kind
+        _enabled = AppStorage(wrappedValue: true, kind.key)
+    }
+
+    var body: some View {
+        Toggle(isOn: $enabled) {
+            Text(kind.title)
+            Text(kind.detail)
+        }
+    }
+}
+
+private struct TestingPane: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Test prompt")
+                Editor(text: $model.draft.testPrompt, height: 120)
+            }
+        } footer: {
+            Hint("Used by Run tests. $KEY stands for the ticket key. The report must start with Verdict: PASS, FAIL or INCONCLUSIVE.")
+        }
+
+        Section {
+            TextField("Start command", text: model.text(.testStackUp), prompt: Text("~/bin/my-stack up"))
+            TextField("Stop command", text: model.text(.testStackDown), prompt: Text("~/bin/my-stack down"))
+            TextField("First port", text: model.text(.testStackPortFirst), prompt: Text("5100"))
+            TextField("Last port", text: model.text(.testStackPortLast), prompt: Text("5199"))
+        } header: {
+            Text("Test stack")
+        } footer: {
+            Hint("Services a test agent checks the change against, started outside the sandbox before the run and stopped after it. The commands get HANDZOFF_KEY, HANDZOFF_STACK_NAME, HANDZOFF_STACK_PORT and HANDZOFF_WORKTREES; lines the start command prints that begin with STACK: go into the agent's prompt. Each ticket gets its own port from the range.")
+        }
+    }
+}
+
+private struct PullRequestsPane: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Section {
+            TextField("Title", text: model.text(.prTitle), prompt: Text("$TYPE: $KEY $TITLE"))
+            Toggle("Open as draft", isOn: model.flag(.prDraft))
+            Toggle("Remove clean worktrees after merge", isOn: model.flag(.prCleanupMerged))
+        } header: {
+            Text("Opening pull requests")
+        } footer: {
+            Hint("$TYPE is feat or fix, $TITLE the agent's proposed title (else the ticket's). Needs the GitHub CLI, signed in. Agents never push: only Open pull request does.")
+        }
+
+        Section {
+            Toggle("Link the pull request on the ticket", isOn: model.flag(.prJiraLink))
+            TextField("Move the ticket to status", text: model.text(.prJiraStatus), prompt: Text("Leave as it is"))
+        } header: {
+            Text("Ticket")
+        }
+
+        Section {
+            prompt("Fix failing checks", .prFixPrompt)
+            prompt("Address review comments", .prReviewPrompt)
+        } header: {
+            Text("Follow-up prompts")
+        } footer: {
+            Hint("Empty uses the built-in prompt. $KEY stands for the ticket key.")
+        }
+
+        Section {
+            TextField("Filter", text: model.text(.prListFilter), prompt: Text("archived:false"))
+        } header: {
+            Text("PRs tab")
+        } footer: {
+            Hint("GitHub search qualifiers that narrow both lists, for example org:acme archived:false.")
+        }
+
+        Section {
+            prompt("Review prompt", .reviewPrompt)
+            Toggle("Review authors outside the repository's team", isOn: model.flag(.reviewAnyAuthor))
+        } header: {
+            Text("Agent reviews")
+        } footer: {
+            Hint("Empty uses the built-in prompt; $PR is the pull request. Outside authors are refused by default: an agent reads, and may run, what their pull request contains.")
+        }
+    }
+
+    private func prompt(_ title: String, _ setting: EngineOverride) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+            Editor(text: model.text(setting), height: 90, placeholder: "Built-in prompt")
         }
     }
 }
