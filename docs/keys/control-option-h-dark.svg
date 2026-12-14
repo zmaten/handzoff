@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="378" height="104" viewBox="0 0 378 104" role="img" aria-label="Control + Option + H">
+  <title>Control + Option + H</title>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Helvetica, Arial, sans-serif">
+  <g transform="translate(2,6)">
+    <rect x="0" y="4" width="92" height="88" rx="12" fill="#000000"/>
+    <rect x="0" y="0" width="92" height="88" rx="12" fill="#2A2A2D" stroke="#3A3A3E" stroke-width="1.5"/>
+    <text x="80" y="28" text-anchor="end" font-size="22" fill="#F5F5F7">⌃</text>
+    <text x="80" y="75" text-anchor="end" font-size="15" fill="#F5F5F7">control</text>
+  </g>
+  <text x="118" y="62" text-anchor="middle" font-size="28" fill="#8E8E93">+</text>
+  <g transform="translate(144,6)">
+    <rect x="0" y="4" width="92" height="88" rx="12" fill="#000000"/>
+    <rect x="0" y="0" width="92" height="88" rx="12" fill="#2A2A2D" stroke="#3A3A3E" stroke-width="1.5"/>
+    <text x="80" y="28" text-anchor="end" font-size="22" fill="#F5F5F7">⌥</text>
+    <text x="80" y="75" text-anchor="end" font-size="15" fill="#F5F5F7">option</text>
+  </g>
+  <text x="260" y="62" text-anchor="middle" font-size="28" fill="#8E8E93">+</text>
+  <g transform="translate(286,6)">
+    <rect x="0" y="4" width="88" height="88" rx="12" fill="#000000"/>
+    <rect x="0" y="0" width="88" height="88" rx="12" fill="#2A2A2D" stroke="#3A3A3E" stroke-width="1.5"/>
+    <text x="44.0" y="56.0" text-anchor="middle" font-size="34" fill="#F5F5F7">H</text>
+  </g>
+  </g>
+</svg>
