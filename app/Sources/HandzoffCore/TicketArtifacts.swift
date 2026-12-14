@@ -10,6 +10,7 @@ public enum TicketArtifact: String, CaseIterable, Sendable {
     case testReport = "test-report.md"
     case question = "question.json"
     case pullRequestBody = "pr-body.md"
+    case pullRequestTitle = "pr-title.txt"
 
     public func fileName(for key: String) -> String { "\(key)-\(rawValue)" }
 
