@@ -43,7 +43,7 @@ Tickets
   refetch KEY           download one ticket's context again
   run                   fetch, then start an agent for every ticket not handled yet
   watch                 `run` every POLL_INTERVAL seconds
-  retry KEY             forget that KEY was handled and run it again
+  retry KEY             start KEY's agent again (implement, or analyze for Analysis tickets)
 
 Agents
   analyze KEY           write KEY-analysis.md, no code changes
@@ -86,7 +86,9 @@ DRY_RUN=1 handzoff <command>   print what would happen, change nothing
 Config: ~/.config/handzoff/config.env (template: engine/config.env.example)
 USAGE
 }
-case "${1:-}" in help|-h|--help) usage; exit 0 ;; esac
+# No command prints the usage: a bare `handzoff` used to mean `run`, which starts
+# agents for every unhandled ticket — too much for a typo or a curious first try.
+case "${1:-}" in ""|help|-h|--help) usage; exit 0 ;; esac
 
 # --- demo ----------------------------------------------------------------------
 # `handzoff demo` needs no config, no Jira and no OpenCode, so it runs before
@@ -508,6 +510,7 @@ fetch_keys() {
 dedupe_context() {
   local dir=$1
   [[ -d "$dir" ]] || return 0
+  if dry; then info "would hardlink duplicate files in $dir"; return 0; fi
   local -A seen
   local f hash before after
   before=$(du -sk "$dir" | cut -f1)
@@ -2439,7 +2442,7 @@ cmd_pr_feedback() {
   launch_followup "$key" "${prompt//\$KEY/$key}"
 }
 
-case "${1:-run}" in
+case "$1" in
   _contract-fixtures)
     # internal: drives every shared-file writer through each state the app
     # must decode. Used only by tests/contract/run.sh against a scratch HANDZOFF_HOME.
@@ -2591,9 +2594,13 @@ case "${1:-run}" in
     done
     ;;
   retry)
+    # start KEY's agent again, and only KEY's: `run` would also start every
+    # other unhandled ticket
     require_key retry "${2:-}"
-    sed -i '' "/^${2}$/d" "$PROCESSED"
-    cmd_work
+    mode=implement
+    is_analysis_type "$(issue_type_for "$2")" && mode=analyze
+    mark_processed "$2"
+    cmd_start "$2" "$mode"
     ;;
   refetch)
     require_key refetch "${2:-}"
@@ -2642,6 +2649,7 @@ Continue working on ticket $key from where you left off. Do not ask again unless
     key=$2
     apid=$(agent_field "$key" pid)
     [[ -n "$apid" ]] || die "no agent recorded for $key"
+    if dry; then info "would pause $key (pid $apid)"; exit 0; fi
     # mark paused BEFORE killing: the launch wrapper's `wait` returns on the
     # TERM, and record_agent_finish must recognise this as a pause, not a failure
     agent_paused "$key"
@@ -2693,6 +2701,7 @@ Continue working on ticket $key from where you left off. Do not ask again unless
   history)
     require_key history "${2:-}"
     live_session "$2"
+    if dry; then info "would write the transcript of $2 to $CONTEXT_DIR/$2-transcript.md"; exit 0; fi
     base=$(serve_start "$wt" "$db")
     [[ -n "$base" ]] || die "could not start opencode serve"
     messages=$(curl -sf "$base/session/$sid/message") \
@@ -2712,6 +2721,7 @@ Continue working on ticket $key from where you left off. Do not ask again unless
       done
     fi
     [[ -f "$analysis_md" ]] || die "no analysis for $2 — run analyze first"
+    if dry; then info "would render $analysis_md as HTML"; exit 0; fi
     render_html "$analysis_md" || die "could not render $analysis_md as HTML"
     print -r -- "${analysis_md:r}.html"
     ;;

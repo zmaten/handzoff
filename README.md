@@ -375,11 +375,10 @@ the search, and keeps settle, snooze and the board sections to itself.
 `UI_JQL` in `config.env` (all your open tickets by default), then starts an
 **Implement** agent for each downloaded ticket not implemented yet, up to
 `MAX_PARALLEL` at once. That includes tickets you only analyzed in the app.
-`handzoff watch` repeats it every `POLL_INTERVAL` seconds. `handzoff` with no
-command and `handzoff retry KEY` do the same `run`, so try it with `DRY_RUN=1`
-first: that prints what `run`, `pr`, `review-post`, `approve`, `archive` and
-`rm-worktrees` would do and changes nothing. Not every command honours it:
-`pause` still stops the agent.
+`handzoff watch` repeats it every `POLL_INTERVAL` seconds. Try it with
+`DRY_RUN=1` first: in front of a command that changes something, it prints
+what would happen and changes nothing. `handzoff` with no command prints the
+help, and `handzoff retry KEY` starts that one ticket again.
 
 A review has a key of its own, `rv_<owner>_<repo>-<N>`, with every other
 character turned into `_`: the review of `acme/web#12` is `rv_acme_web-12`. Commands that take a ticket key accept it,
