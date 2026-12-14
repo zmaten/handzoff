@@ -844,6 +844,68 @@ func testEngineSettings() {
     checkEqual(EngineOverride.pollInterval.read(stateDir: state), "7", "trailing newline dropped, as the shell reads it")
     try! "".write(toFile: state + "/ui_TEST_PROMPT", atomically: true, encoding: .utf8)
     check(EngineOverride.testPrompt.read(stateDir: state) == nil, "empty file is no override")
+
+    // pass-through settings: config.env, else the engine's default
+    c = Config.load(configPath: config, stateDir: state, env: [:])
+    checkEqual(c.engine[.prTitle], "$TYPE: $KEY $TITLE", "engine default when config.env is silent")
+    checkEqual(c.engine[.prDraft], "1", "flag default on")
+    checkEqual(c.engine[.testStackPortFirst], "5100", "port range default")
+    checkEqual(c.engine[.prFixPrompt], "", "a long built-in prompt stays empty")
+    check(c.pullRequestDraft && !c.reviewAnyAuthor, "draft on, outside authors off by default")
+    EngineOverride.prDraft.write("0", base: c.fileValues[.prDraft], stateDir: state)
+    EngineOverride.reviewAnyAuthor.write("1", base: c.fileValues[.reviewAnyAuthor], stateDir: state)
+    EngineOverride.prTitle.write("$TYPE: $KEY $TITLE", base: c.fileValues[.prTitle], stateDir: state)
+    c = Config.load(configPath: config, stateDir: state, env: [:])
+    check(!c.pullRequestDraft && c.reviewAnyAuthor, "flag overrides reach the app's own reads")
+    check(!fm.fileExists(atPath: state + "/ui_PR_TITLE"), "saving the engine default leaves no override")
+    let applied = engineOverrideNames()
+    for setting in EngineOverride.allCases where setting.rawValue.uppercased() == setting.rawValue {
+        check(applied.contains(setting.rawValue), "engine applies the \(setting.rawValue) override")
+    }
+
+    checkEqual(Config.folderList(" $HOME/.cargo, ~/x ,, /abs"),
+               "\(NSHomeDirectory())/.cargo,\(NSHomeDirectory())/x,/abs", "folder list expanded and tidied")
+
+    // credentials file: keys replaced in place, the rest kept, secrets quoted
+    let creds = """
+    # jarkdown
+    export JIRA_DOMAIN=old.atlassian.net
+    JIRA_EMAIL=old@example.com
+    AGENT_MODEL=opencode/x
+    """
+    let account = TrackerAccount(site: "https://new.atlassian.net/", email: "me@example.com", token: "a b'c")
+    checkEqual(EnvFile.upsert(creds, account.jiraAssignments), """
+    # jarkdown
+    export JIRA_DOMAIN=new.atlassian.net
+    JIRA_EMAIL=me@example.com
+    AGENT_MODEL=opencode/x
+    JIRA_API_TOKEN="a b'c"
+
+    """, "credentials upsert keeps other lines and export, appends missing keys")
+    let credsPath = dir + "/creds/credentials.env"
+    try! EnvFile.write(account.jiraAssignments, to: credsPath)
+    let mode = (try? fm.attributesOfItem(atPath: credsPath)[.posixPermissions] as? Int) ?? 0
+    checkEqual(mode, 0o600, "credentials file readable by the user only")
+    try! "JIRA_CREDS_FILE=\"\(credsPath)\"\nJQL='x'\n".write(toFile: config, atomically: true, encoding: .utf8)
+    let fromCreds = Config.load(configPath: config, stateDir: state, env: [:])
+    checkEqual(TrackerAccount(jiraFrom: fromCreds), TrackerAccount(site: "new.atlassian.net", email: "me@example.com",
+                                                                   token: "a b'c"),
+               "the written account reads back")
+
+    let suite = UserDefaults(suiteName: "handzoff-test-\(UUID().uuidString)")!
+    check(NotificationKind.newTicket.isEnabled(suite), "notifications on until turned off")
+    suite.set(false, forKey: NotificationKind.newTicket.key)
+    check(!NotificationKind.newTicket.isEnabled(suite), "a switch turns its kind off")
+}
+
+/// The variables the engine's `_override` loop applies, read from its source.
+func engineOverrideNames() -> Set<String> {
+    let source = (try? String(contentsOfFile: #filePath.components(separatedBy: "/app/")[0]
+                              + "/engine/bin/handzoff", encoding: .utf8)) ?? ""
+    guard let start = source.range(of: "for _var in MAX_PARALLEL"),
+          let end = source.range(of: "; do", range: start.upperBound..<source.endIndex) else { return [] }
+    let list = source[start.lowerBound..<end.lowerBound].replacingOccurrences(of: "for _var in", with: "")
+    return Set(list.split(whereSeparator: { $0 == " " || $0 == "\\" || $0.isNewline }).map(String.init))
 }
 
 // ---- Generated ticket files ----

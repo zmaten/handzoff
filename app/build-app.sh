@@ -6,7 +6,12 @@ cd "$(dirname "$0")"
 
 VERSION="${HANDZOFF_VERSION:-$(git describe --tags --always 2>/dev/null || echo dev)}"
 
-swift build -c release
+# The linker records the deployment target as the SDK version unless told
+# otherwise, and macOS then runs the app in compatibility mode: no Liquid
+# Glass toolbars, no scroll edge blur under them. Name the real SDK.
+SDK_VERSION="$(xcrun --show-sdk-version)"
+swift build -c release \
+  -Xlinker -platform_version -Xlinker macos -Xlinker 13.0 -Xlinker "$SDK_VERSION"
 
 APP="Handzoff.app"
 rm -rf "$APP"

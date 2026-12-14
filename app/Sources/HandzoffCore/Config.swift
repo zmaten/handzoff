@@ -95,6 +95,9 @@ public struct Config: Sendable {
     /// What `config.env` alone says for each overridable setting — the value
     /// a setting falls back to once its override is removed.
     public var fileValues: [EngineOverride: String] = [:]
+    /// The value in force for every overridable setting: the override, else
+    /// `config.env`, else the engine's default.
+    public var engine: [EngineOverride: String] = [:]
 
     /// Repo directories for a ticket key (primary first). Entries may be
     /// absolute paths or directory names resolved against `workspaceRoot`.
@@ -135,8 +138,6 @@ public struct Config: Sendable {
         c.token = values["JIRA_API_TOKEN"] ?? ""
         c.jql = values["UI_JQL"] ?? values["JQL"] ?? ""
         c.agentModel = values["AGENT_MODEL"] ?? ""
-        c.pullRequestDraft = values["PR_DRAFT"] != "0"
-        c.reviewAnyAuthor = values["REVIEW_ANY_AUTHOR"] == "1"
 
         let configText = (try? String(contentsOfFile: configPath, encoding: .utf8)) ?? ""
         var base: [EngineOverride: String] = [
@@ -148,6 +149,15 @@ public struct Config: Sendable {
             .analyzePrompt: values["ANALYZE_PROMPT"] ?? "",
             .testPrompt: values["TEST_PROMPT"] ?? "",
         ]
+        // the settings the app only passes through: config.env, else the
+        // engine's own default
+        for setting in EngineOverride.allCases where base[setting] == nil && setting != .contextDir {
+            let raw = values[setting.rawValue] ?? setting.engineDefault ?? ""
+            // folder lists are spliced into the sandbox profile as written,
+            // and the engine expands only a leading ~: show and store them
+            // with $HOME and ${VAR} already resolved
+            base[setting] = setting.isFolderList ? folderList(raw, vars: values) : raw
+        }
         func effective(_ setting: EngineOverride) -> String {
             setting.read(stateDir: stateDir) ?? base[setting] ?? ""
         }
@@ -161,8 +171,20 @@ public struct Config: Sendable {
         c.agentPrompt = effective(.agentPrompt)
         c.analyzePrompt = effective(.analyzePrompt)
         c.testPrompt = effective(.testPrompt)
+        for setting in EngineOverride.allCases { c.engine[setting] = effective(setting) }
+        c.pullRequestDraft = effective(.prDraft) != "0"
+        c.reviewAnyAuthor = effective(.reviewAnyAuthor) == "1"
         c.fileValues = base
         return c
+    }
+
+    /// A comma-separated folder list with each entry expanded and blanks
+    /// dropped: `$HOME/.cargo, ~/x` → `/Users/me/.cargo,/Users/me/x`.
+    public static func folderList(_ list: String, vars: [String: String] = [:]) -> String {
+        list.split(separator: ",")
+            .map { expand($0.trimmingCharacters(in: .whitespaces), vars: vars) }
+            .filter { !$0.isEmpty }
+            .joined(separator: ",")
     }
 
     /// Expands $HOME, ~, ${VAR}, ${VAR:-default}. Single pass over `${}` blocks;

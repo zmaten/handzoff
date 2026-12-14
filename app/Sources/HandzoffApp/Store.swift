@@ -339,6 +339,27 @@ final class Store: ObservableObject {
         }
     }
 
+    /// Writes a tracker account into the credentials file `config.env`
+    /// names (`JIRA_CREDS_FILE`, mode 600), then reloads the config. The
+    /// engine sources that file on every run and rewrites jarkdown's copy
+    /// from it, so nothing else needs to change.
+    func saveTrackerAccount(_ tracker: WorkTracker, _ account: TrackerAccount) throws {
+        guard !config.credsFile.isEmpty else {
+            throw NSError(domain: "handzoff", code: 0, userInfo: [NSLocalizedDescriptionKey:
+                "config.env names no JIRA_CREDS_FILE"])
+        }
+        switch tracker {
+        case .jira: try EnvFile.write(account.jiraAssignments, to: config.credsFile)
+        }
+        config = Config.load()
+    }
+
+    /// Set by the app shell: closes the panel and brings up the Settings
+    /// window (`SettingsWindow`).
+    var onOpenSettings: (() -> Void)?
+
+    func openSettings() { onOpenSettings?() }
+
     func openConfigFile() {
         openPath(AppPaths.configFile)
     }

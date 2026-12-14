@@ -366,8 +366,10 @@ handzoff run            # fetch assigned tickets and start agents for the new on
 DRY_RUN=1 handzoff run  # show what would happen
 ```
 
-The board's sections are JQL queries you edit in the app's Settings, along
-with the prompts, the repo map and the editor used to open worktrees.
+The app's Settings (`⌘,`) edit what `config.env` holds without rewriting
+it: the Jira account, the board's JQL sections, the repo map and base
+branch, the model, sandbox folders and prompts, the test stack, pull request
+and agent review options, and which notifications you get.
 
 ## What agents can touch
 
@@ -380,8 +382,8 @@ confines them in two layers instead:
   user can, but can write only to the ticket's worktrees, temp directories,
   `~/Library`, and the `~/.npm` and `~/.nuget` caches. An agent reviewing
   someone else's pull request gets only `~/Library/Caches` and
-  `~/Library/Developer` of `~/Library`. Add your toolchain's caches with
-  `SANDBOX_WRITE_DIRS` in `config.env`.
+  `~/Library/Developer` of `~/Library`. Add your toolchain's caches in
+  Settings → Agents → Sandbox (`SANDBOX_WRITE_DIRS`).
 
 The sandbox limits writes, not reads or network access: an agent can read
 files outside the workspace and can reach the internet. Do not point it at

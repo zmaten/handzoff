@@ -44,6 +44,31 @@ public enum JiraService {
         return "summary ~ \"\(escaped)*\""
     }
 
+    /// Who the account signs in as (`/rest/api/3/myself`), for the
+    /// Accounts pane's connection check. Throws a readable error otherwise.
+    public static func whoAmI(_ account: TrackerAccount) async throws -> String {
+        guard account.isComplete,
+              let url = URL(string: "https://\(account.normalizedSite)/rest/api/3/myself") else {
+            throw NSError(domain: "handzoff", code: 0,
+                          userInfo: [NSLocalizedDescriptionKey: "Fill in site, email and token"])
+        }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        let email = account.email.trimmingCharacters(in: .whitespacesAndNewlines)
+        let token = account.token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let auth = Data("\(email):\(token)".utf8).base64EncodedString()
+        request.setValue("Basic \(auth)", forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else {
+            let reason = status == 401 || status == 403 ? "email or token rejected" : "HTTP \(status)"
+            throw NSError(domain: "handzoff", code: status,
+                          userInfo: [NSLocalizedDescriptionKey: "Jira: \(reason)"])
+        }
+        struct Me: Decodable { let displayName: String? }
+        return (try? JSONDecoder().decode(Me.self, from: data))?.displayName ?? email
+    }
+
     private static func tickets(from decoded: Response) -> [Ticket] {
         decoded.issues.map {
             Ticket(key: $0.key,

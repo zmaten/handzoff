@@ -180,7 +180,7 @@ extension Store {
             guard state == .reviewRequested || state == .reviewAgain || state == .updated else { continue }
             marks[listed.id] = state.label
             if let stored, stored[listed.id] != state.label {
-                notifier.postReview(id: listed.id, title: "\(state.label): \(listed.reference)",
+                notifier.postReview(.reviewRequest, id: listed.id, title: "\(state.label): \(listed.reference)",
                                     body: listed.pr.title, url: listed.pr.url)
             }
         }
@@ -206,7 +206,7 @@ extension Store {
         let (marks, news) = FeedbackNews.take(stored: stored, mine: pullRequestList.mine)
         let followed = Set(pullRequests.entries.values.flatMap { $0.map(\.url) }.filter { !$0.isEmpty })
         for listed in news where !(followed.contains(listed.pr.url) && listed.approvalMadeItReady) {
-            notifier.postReview(id: "feedback-" + listed.id,
+            notifier.postReview(.ownFeedback, id: "feedback-" + listed.id,
                                 title: "\(listed.feedbackHeadline): \(listed.reference)",
                                 body: listed.pr.title, url: listed.pr.url)
         }

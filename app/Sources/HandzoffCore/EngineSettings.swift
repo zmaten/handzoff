@@ -12,6 +12,48 @@ public enum EngineOverride: String, CaseIterable, Sendable {
     case agentPrompt = "AGENT_PROMPT"
     case analyzePrompt = "ANALYZE_PROMPT"
     case testPrompt = "TEST_PROMPT"
+    case baseBranch = "BASE_BRANCH"
+    case sandboxWriteDirs = "SANDBOX_WRITE_DIRS"
+    case agentReadDirs = "AGENT_READ_DIRS"
+    case testStackUp = "TEST_STACK_UP"
+    case testStackDown = "TEST_STACK_DOWN"
+    case testStackPortFirst = "TEST_STACK_PORT_FIRST"
+    case testStackPortLast = "TEST_STACK_PORT_LAST"
+    case prTitle = "PR_TITLE"
+    case prDraft = "PR_DRAFT"
+    case prJiraLink = "PR_JIRA_LINK"
+    case prJiraStatus = "PR_JIRA_STATUS"
+    case prCleanupMerged = "PR_CLEANUP_MERGED"
+    case prFixPrompt = "PR_FIX_PROMPT"
+    case prReviewPrompt = "PR_REVIEW_PROMPT"
+    case prListFilter = "PR_LIST_FILTER"
+    case reviewPrompt = "REVIEW_PROMPT"
+    case reviewAnyAuthor = "REVIEW_ANY_AUTHOR"
+
+    /// What the engine uses when neither `config.env` nor an override sets
+    /// the variable (its `${VAR:-default}`), so the Settings window shows the
+    /// value in force and saving it unchanged leaves no override behind.
+    /// Long built-in prompts are not repeated here: an empty field stands for
+    /// them.
+    public var engineDefault: String? {
+        switch self {
+        case .testStackPortFirst: "5100"
+        case .testStackPortLast: "5199"
+        case .prTitle: "$TYPE: $KEY $TITLE"
+        case .prDraft, .prJiraLink, .prCleanupMerged: "1"
+        case .reviewAnyAuthor: "0"
+        case .prListFilter: "archived:false"
+        default: nil
+        }
+    }
+
+    /// Comma-separated folder lists.
+    public var isFolderList: Bool { self == .sandboxWriteDirs || self == .agentReadDirs }
+
+    /// Settings stored as `1` / `0`.
+    public var isFlag: Bool {
+        [.prDraft, .prJiraLink, .prCleanupMerged, .reviewAnyAuthor].contains(self)
+    }
 
     func path(stateDir: String) -> String { stateDir + "/ui_" + rawValue }
 

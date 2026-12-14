@@ -42,7 +42,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
     }
 
     func postFinished(key: String, files: Int, exit: Int) {
-        guard Bundle.main.bundleIdentifier != nil else { return }
+        guard Bundle.main.bundleIdentifier != nil, NotificationKind.agentFinished.isEnabled() else { return }
         let content = UNMutableNotificationContent()
         content.title = exit == 0 ? "\(key) finished" : "\(key) FAILED"
         content.body = exit == 0 ? "\(files) file(s) changed — review the worktree" : "exit code \(exit)"
@@ -56,7 +56,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
     /// a reviewer answered, it merged. One notification per ticket; a newer
     /// one replaces it.
     func postPullRequest(key: String, title: String, body: String) {
-        guard Bundle.main.bundleIdentifier != nil else { return }
+        guard Bundle.main.bundleIdentifier != nil, NotificationKind.ticketPullRequest.isEnabled() else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
@@ -67,10 +67,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
             UNNotificationRequest(identifier: "pr-" + key, content: content, trigger: nil))
     }
 
-    /// Someone else's pull request asks for the user's review. One
+    /// A pull request page worth opening: a review request, feedback on the
+    /// user's own pull request, a finished agent review (`kind`). One
     /// notification per pull request; a newer one replaces it.
-    func postReview(id: String, title: String, body: String, url: String) {
-        guard Bundle.main.bundleIdentifier != nil else { return }
+    func postReview(_ kind: NotificationKind, id: String, title: String, body: String, url: String) {
+        guard Bundle.main.bundleIdentifier != nil, kind.isEnabled() else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
@@ -84,7 +85,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
     /// An agent review finished. "Show review" opens its findings in the
     /// panel, "Open PR" the pull request. One notification per pull request.
     func postAgentReview(key: String, target: String, title: String, body: String, url: String) {
-        guard Bundle.main.bundleIdentifier != nil else { return }
+        guard Bundle.main.bundleIdentifier != nil, NotificationKind.agentReview.isEnabled() else { return }
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
@@ -96,7 +97,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate, @unchecked Sen
     }
 
     func postNewTicket(_ ticket: Ticket) {
-        guard Bundle.main.bundleIdentifier != nil else { return }
+        guard Bundle.main.bundleIdentifier != nil, NotificationKind.newTicket.isEnabled() else { return }
         let content = UNMutableNotificationContent()
         content.title = "New ticket \(ticket.key)"
         content.body = ticket.summary

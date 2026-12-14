@@ -44,6 +44,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where !RaycastBridge.handle(url, store: store) {
             if url.host == "open", panel?.isVisible != true { togglePanel() }
+            if url.host == "settings" {
+                // handzoff://settings?pane=testing opens one pane
+                let pane = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?
+                    .first { $0.name == "pane" }?.value.flatMap(SettingsPane.init(rawValue:))
+                hidePanel()
+                SettingsWindow.shared.show(store: store, pane: pane)
+            }
         }
     }
 
@@ -144,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         notifier.activate()
 
+        store.onOpenSettings = { [weak self] in self?.openSettings() }
         keyboard.onClose = { [weak self] in self?.hidePanel(restoreFocus: true) }
         keyboard.start()
         // the harness and the demo run beside the installed app: they must
@@ -262,6 +270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard self.autotestRounds >= 30 else { return }
                 self.writeSnapshot()
                 self.writeSheetSnapshot()
+                self.writeSettingsSnapshot()
                 print("AUTOTEST PASSED")
                 exit(0)
             }
@@ -324,6 +333,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hosting.cacheDisplay(in: hosting.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
         print("AUTOTEST sheet snapshot \(path)")
+    }
+
+    /// Autotest only: the Settings window rendered to HANDZOFF_SNAPSHOT_SETTINGS,
+    /// one PNG per pane (`<name>-<pane>.png`), or only
+    /// HANDZOFF_SNAPSHOT_SETTINGS_PANE.
+    private func writeSettingsSnapshot() {
+        let environment = ProcessInfo.processInfo.environment
+        guard let path = environment["HANDZOFF_SNAPSHOT_SETTINGS"] else { return }
+        let only = environment["HANDZOFF_SNAPSHOT_SETTINGS_PANE"].flatMap(SettingsPane.init(rawValue:))
+        let base = (path as NSString).deletingPathExtension
+        for pane in only.map({ [$0] }) ?? SettingsPane.allCases {
+            let model = SettingsModel(store: store)
+            model.pane = pane
+            let window = SettingsWindow.makeWindow(model: model)
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.setFrameOrigin(NSPoint(x: -10_000, y: -10_000))
+            window.orderFront(nil)
+            // let the toolbar and the split view settle before drawing
+            RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+            // the frame view draws the titlebar and toolbar too
+            guard let frame = window.contentView?.superview,
+                  let rep = frame.bitmapImageRepForCachingDisplay(in: frame.bounds) else { continue }
+            frame.cacheDisplay(in: frame.bounds, to: rep)
+            let out = "\(base)-\(pane.rawValue).png"
+            try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out))
+            window.orderOut(nil)
+            print("AUTOTEST settings snapshot \(out)")
+        }
     }
 
     /// Autotest only: render the panel content to a PNG so a run leaves a
@@ -390,6 +427,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func rememberFrontApp() {
         let front = NSWorkspace.shared.frontmostApplication
         if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier { previousApp = front }
+    }
+
+    /// The gear, "Add a section in Settings" and ⌘,: the panel floats above
+    /// normal windows, so it closes before the Settings window comes up.
+    @objc func openSettings() {
+        hidePanel()
+        SettingsWindow.shared.show(store: store)
     }
 
     @objc private func togglePanel() {
@@ -731,6 +775,12 @@ func makeEditMenu() -> NSMenu {
     let editItem = NSMenuItem()
     main.addItem(editItem)
     let edit = NSMenu(title: "Edit")
+    // the first menu is the application menu: ⌘, opens Settings from the
+    // panel and from any other Handzoff window
+    let settings = edit.addItem(withTitle: "Settings…", action: #selector(AppDelegate.openSettings),
+                                keyEquivalent: ",")
+    settings.target = NSApp.delegate
+    edit.addItem(.separator())
     edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
     let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
     redo.keyEquivalentModifierMask = [.command, .shift]
