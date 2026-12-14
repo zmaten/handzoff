@@ -72,7 +72,12 @@ struct SettingsView: View {
                     .tag(item)
             }
             .listStyle(.sidebar)
-            .searchable(text: $search, placement: .sidebar)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                SidebarSearch(text: $search)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 6)
+                    .padding(.bottom, 12)
+            }
             .frame(minWidth: 215)
             .navigationSplitViewColumnWidth(min: 215, ideal: 215, max: 260)
             .modifier(NoSidebarToggle())
@@ -129,6 +134,63 @@ struct SettingsView: View {
         let tag = parts.dropLast(2).joined(separator: "-")
         let hash = parts[parts.count - 1].dropFirst()
         return "\(tag) (+\(ahead), \(hash))"
+    }
+}
+
+/// The sidebar's search field: a capsule with room around the text, in
+/// Liquid Glass on macOS 26. Drawn by hand because `.searchable` puts a
+/// tight, square-ish field flush against the first row. ⌘F focuses it,
+/// Escape clears it.
+private struct SidebarSearch: View {
+    @Binding var text: String
+    @UFocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+            TextField("Search", text: $text)
+                .textFieldStyle(.plain)
+                .focused($focused)
+                .onExitCommand { text = "" }
+            Button {
+                text = ""
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .opacity(text.isEmpty ? 0 : 1)
+            .disabled(text.isEmpty)
+            .help("Clear the search")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .modifier(GlassCapsule(focused: focused))
+        .background {
+            Button("") { focused = true }
+                .keyboardShortcut("f", modifiers: .command)
+                .hidden()
+        }
+    }
+}
+
+/// Liquid Glass where the system has it, a quiet fill before that; an
+/// accent ring while the field has the keyboard.
+private struct GlassCapsule: ViewModifier {
+    let focused: Bool
+
+    func body(content: Content) -> some View {
+        let ring = Capsule().strokeBorder(Color.accentColor.opacity(focused ? 0.7 : 0), lineWidth: 1.5)
+        if #available(macOS 26.0, *) {
+            content
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .overlay(ring)
+        } else {
+            content
+                .background(Capsule().fill(Color.primary.opacity(0.07)))
+                .overlay(ring)
+        }
     }
 }
 
