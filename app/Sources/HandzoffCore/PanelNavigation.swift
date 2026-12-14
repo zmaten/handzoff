@@ -82,6 +82,9 @@ public enum PanelNavigation {
             }
         }
         let stop = stops[index]
+        // the row can lose actions while the cursor sits on one: step from
+        // the nearest slot it still has
+        let slot = min(max(cursor.slot, stop.leading ? -1 : 0), stop.actions)
         switch direction {
         case .down:
             guard index + 1 < stops.count else { return .stay }
@@ -90,11 +93,11 @@ public enum PanelNavigation {
             guard index > 0 else { return .leave }
             return .cursor(NavCursor(id: stops[index - 1].id))
         case .right:
-            guard cursor.slot < stop.actions else { return .stay }
-            return .cursor(NavCursor(id: cursor.id, slot: cursor.slot + 1))
+            guard slot < stop.actions else { return slot == cursor.slot ? .stay : .cursor(NavCursor(id: cursor.id, slot: slot)) }
+            return .cursor(NavCursor(id: cursor.id, slot: slot + 1))
         case .left:
-            guard cursor.slot > (stop.leading ? -1 : 0) else { return .stay }
-            return .cursor(NavCursor(id: cursor.id, slot: cursor.slot - 1))
+            guard slot > (stop.leading ? -1 : 0) else { return slot == cursor.slot ? .stay : .cursor(NavCursor(id: cursor.id, slot: slot)) }
+            return .cursor(NavCursor(id: cursor.id, slot: slot - 1))
         }
     }
 }

@@ -10,6 +10,7 @@ Machine-specific notes belong in `AGENTS.local.md` (gitignored), not here.
 | `app/` | Swift menu bar app (SPM, Command Line Tools only, no Xcode) | `cd app && ./build-app.sh` |
 | `tests/contract/` | Fixtures for the files the engine writes and the app reads | `tests/contract/run.sh` (`--update` after a deliberate format change) |
 | `tests/engine/` | Engine smoke test: analyze → implement → test against a scratch HOME with stub `opencode`/`jarkdown` | `tests/engine/run.sh` |
+| `tests/engine/properties.sh`, `app/Tests/HandzoffCoreTests/Properties.swift` | Property tests: engine and core functions checked against generated inputs (repo map read the same by engine and app, review keys, panel navigation) | run by `./test.sh`; `HANDZOFF_PROP_SEED=<n> HANDZOFF_PROP_RUNS=<n>` for a longer hunt, a failure prints its seed |
 | `raycast/` | Raycast extension | `cd raycast && npm ci && npx ray build -e dist` |
 
 Run every check with `./test.sh`. Install from a checkout with `./install.sh` (CLI symlinks `handzoff`/`hz` in

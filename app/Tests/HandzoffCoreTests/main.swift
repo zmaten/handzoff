@@ -263,6 +263,7 @@ testPullRequests()
 testPullRequestList()
 testReviews()
 testPanelNavigation()
+testProperties()
 
 print("== \(T.passed) passed, \(T.failures) failed ==")
 exit(T.failures == 0 ? 0 : 1)

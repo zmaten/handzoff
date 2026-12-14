@@ -13,6 +13,9 @@ tests/contract/run.sh
 echo "\n== engine smoke test"
 tests/engine/run.sh | tail -1
 
+echo "\n== engine properties"
+tests/engine/properties.sh | tail -1
+
 echo "\n== Swift core tests"
 (cd app && swift build --product test-core >/dev/null && .build/debug/test-core | tail -1)
 
