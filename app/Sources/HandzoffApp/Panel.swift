@@ -463,7 +463,7 @@ struct PanelView: View {
         case .inbox:
             return ticketStops(store.sortedByUrgency(inboxMatches(query)), "inbox")
         case .archive:
-            return ticketStops(store.sortedByUrgency(archiveMatches(query)), "archive")
+            return ticketStops(store.sortedBySettled(archiveMatches(query)), "archive")
         case .prs:
             let list = store.pullRequestList
             func rows(_ section: String, _ rows: [ListedPullRequest],
@@ -836,7 +836,7 @@ struct PanelView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(6)
         } else {
-            let sorted = store.sortedByUrgency(tickets)
+            let sorted = store.sortedBySettled(tickets)
             sectionHeader("Archive", tickets: sorted, showCount: false, showStates: false)
             sectionRows(sorted, grouped: false, sectionKey: "archive")
         }

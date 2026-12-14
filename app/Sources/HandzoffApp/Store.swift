@@ -1054,6 +1054,19 @@ final class Store: ObservableObject {
         return result
     }
 
+    /// Archive order: most recently settled first. Tickets settled before
+    /// the app recorded a date go last, newest key first.
+    func sortedBySettled(_ tickets: [Ticket]) -> [Ticket] {
+        tickets.sorted {
+            switch (settledAt[$0.key], settledAt[$1.key]) {
+            case let (a?, b?) where a != b: return a > b
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return $0.key.localizedStandardCompare($1.key) == .orderedDescending
+            }
+        }
+    }
+
     func selectModel(_ model: String) {
         recordRecentModel(model)
         guard model != selectedModel else { return }

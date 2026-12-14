@@ -42,7 +42,7 @@ enum RaycastBridge {
         let groups: [(String, [Ticket])] = [
             ("board", store.visibleTickets),
             ("snoozed", store.snoozedTickets),
-            ("archive", store.settledArchiveTickets.filter { !store.hiddenKeys.contains($0.key) })
+            ("archive", store.sortedBySettled(store.settledArchiveTickets.filter { !store.hiddenKeys.contains($0.key) }))
         ]
         let items = groups.flatMap { view, tickets in
             tickets.map { ticket in
