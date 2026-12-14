@@ -168,6 +168,9 @@ struct PanelView: View {
             // a refresh can re-sort the rows under a still pointer: the
             // label bubble would then name another row's labels
             .onChange(of: store.pullRequestList) { _ in LabelBubble.shared.hideAll() }
+            // a notification's "Show review": the PRs tab with the findings open
+            .onAppear { openRequestedFindings() }
+            .onChange(of: store.requestedFindings) { _ in openRequestedFindings() }
             .onChange(of: searchText) { _ in
                 if onlineMode {
                     onlineMode = false
@@ -578,6 +581,14 @@ struct PanelView: View {
         searchFocused = false
         keyboard?.endEditing()
         onTabs = true
+    }
+
+    private func openRequestedFindings() {
+        guard let key = store.requestedFindings else { return }
+        store.requestedFindings = nil
+        guard store.reviews.entries[key] != nil else { return }
+        if viewMode != .prs { switchMode(.prs) }
+        findingsReview = ReviewSheetItem(id: key)
     }
 
     /// A tab chosen by a click or its shortcut: the keyboard starts over in

@@ -1224,6 +1224,18 @@ func testPanelNavigation() {
     checkEqual(GlobalShortcut.controlOption.carbonModifiers, 0x1800, "control + option")
     checkEqual(GlobalShortcut.hyper.carbonModifiers, 0x1B00, "all four modifiers")
     checkEqual(Set(GlobalShortcut.allCases.map(\.label)).count, GlobalShortcut.allCases.count, "distinct labels")
+
+    checkEqual(PanelPlacement.stored(nil), .byTrigger, "the panel follows how it opens by default")
+    checkEqual(PanelPlacement.stored("nonsense"), .byTrigger, "an unknown placement falls back")
+    checkEqual(PanelPlacement.allCases.map { [$0.centers(fromKeyboard: true), $0.centers(fromKeyboard: false)] },
+               [[true, false], [true, true], [false, false]], "which openings centre the panel")
+    let screen = CGRect(x: 0, y: 0, width: 1000, height: 800)
+    let icon = CGRect(x: 960, y: 800, width: 30, height: 24)
+    checkEqual(PanelPlacement.top(centered: false, icon: icon, screen: screen), 792, "under the icon")
+    checkEqual(PanelPlacement.top(centered: true, icon: icon, screen: screen), 640, "a fifth down the screen")
+    checkEqual(PanelPlacement.left(centered: true, width: 480, icon: icon, screen: screen), 260, "centred")
+    checkEqual(PanelPlacement.left(centered: false, width: 480, icon: icon, screen: screen), 516,
+               "under an icon near the edge it stays on screen")
 }
 
 // ---- Agent reviews of other people's pull requests ----

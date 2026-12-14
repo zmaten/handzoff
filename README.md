@@ -253,6 +253,10 @@ publish it from the review sheet, or commit and push yourself. A bare
 again to hide the panel; the app you were in gets the keyboard back.
 Settings → Keyboard changes the modifiers or turns the shortcut off.
 
+The shortcut opens the panel in the middle of the screen with the pointer; a
+click on the menu bar icon opens it under the icon. Settings → Appearance →
+Panel position can pin it to either place instead.
+
 | Key | In the panel |
 |---|---|
 | `↑` `↓` | Move through the search field, the tabs, then the rows, section headers and fold toggles |
