@@ -2236,7 +2236,9 @@ struct RowMenuContent: View {
             Divider()
         case let .item(title, symbol, enabled, destructive, run):
             Button(role: destructive ? .destructive : nil, action: run) {
-                if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
+                // linked against the macOS 26+ SDK, menus show a Label's
+                // title only unless asked for the icon
+                if let symbol { Label(title, systemImage: symbol).labelStyle(.titleAndIcon) } else { Text(title) }
             }
             .disabled(!enabled)
         case let .submenu(title, enabled, children):
