@@ -54,6 +54,15 @@ The menu bar icon shows how things stand without opening the panel:
   <img src="docs/screenshots/menubar.png" alt="The menu bar hands in four states: white or black when quiet, blue while agents run, glowing purple when something needs you, red when a run failed">
 </p>
 
+To open the panel from anywhere, press Control + Option + H:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/keys/control-option-h-dark.svg">
+    <img src="docs/keys/control-option-h-light.svg" alt="Control + Option + H" width="300">
+  </picture>
+</p>
+
 It has three parts:
 
 | Part | What it is |
@@ -249,7 +258,14 @@ publish it from the review sheet, or commit and push yourself. A bare
 
 ### Keyboard
 
-`⌃⌥H` shows the panel from anywhere with the first row selected. Press it
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/keys/control-option-h-dark.svg">
+    <img src="docs/keys/control-option-h-light.svg" alt="Control + Option + H" width="300">
+  </picture>
+</p>
+
+`⌃⌥H` (Control + Option + H) shows the panel from anywhere with the first row selected. Press it
 again to hide the panel; the app you were in gets the keyboard back.
 Settings → Keyboard changes the modifiers or turns the shortcut off.
 
