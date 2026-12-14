@@ -320,7 +320,7 @@ DONE:
   reviews and merges into `state/prs.json` (rows: in review / blocked / needs
   you; merged settles the ticket and removes clean worktrees); `pr-fix` and
   `pr-review` hand failing checks and review threads to the agent. Click-only:
-  agents never push. Settings: `PR_TITLE`, `PR_DRAFT`, `PR_JIRA_LINK`,
+  agents never push. Settings: `PR_TITLE`, `PR_BODY` (agent-written `KEY-pr-body.md`, else the summary), `PR_DRAFT`, `PR_JIRA_LINK`,
   `PR_JIRA_STATUS`, `PR_CLEANUP_MERGED`, `PR_FIX_PROMPT`, `PR_REVIEW_PROMPT`
   (Settings → Pull Requests).
 

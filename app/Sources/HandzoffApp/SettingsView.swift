@@ -57,7 +57,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .agents: ["prompt", "parallel", "interval", "template", "analyze", "implement", "model",
                        "sandbox", "cache", "read", "write"]
         case .testing: ["test", "stack", "port", "docker", "server"]
-        case .pullRequests: ["pr", "github", "draft", "review", "checks", "merge", "filter"]
+        case .pullRequests: ["pr", "github", "draft", "description", "review", "checks", "merge", "filter"]
         }
     }
 
@@ -710,12 +710,16 @@ private struct PullRequestsPane: View {
     var body: some View {
         Section {
             TextField("Title", text: model.text(.prTitle), prompt: Text("$TYPE: $KEY $TITLE"))
+            Picker("Description", selection: model.text(.prBody)) {
+                Text("Written by the agent for reviewers").tag("agent")
+                Text("Implementation summary").tag("summary")
+            }
             Toggle("Open as draft", isOn: model.flag(.prDraft))
             Toggle("Remove clean worktrees after merge", isOn: model.flag(.prCleanupMerged))
         } header: {
             Text("Opening pull requests")
         } footer: {
-            Hint("$TYPE is feat or fix, $TITLE the agent's proposed title (else the ticket's). Needs the GitHub CLI, signed in. Agents never push: only Open pull request does.")
+            Hint("$TYPE is feat or fix, $TITLE the agent's proposed title (else the ticket's). Tickets implemented before the agent wrote a description use the summary. Needs the GitHub CLI, signed in. Agents never push: only Open pull request does.")
         }
 
         Section {

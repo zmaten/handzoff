@@ -849,6 +849,7 @@ func testEngineSettings() {
     c = Config.load(configPath: config, stateDir: state, env: [:])
     checkEqual(c.engine[.prTitle], "$TYPE: $KEY $TITLE", "engine default when config.env is silent")
     checkEqual(c.engine[.prDraft], "1", "flag default on")
+    checkEqual(c.engine[.prBody], "agent", "the agent writes the description by default")
     checkEqual(c.engine[.testStackPortFirst], "5100", "port range default")
     checkEqual(c.engine[.prFixPrompt], "", "a long built-in prompt stays empty")
     check(c.pullRequestDraft && !c.reviewAnyAuthor, "draft on, outside authors off by default")
