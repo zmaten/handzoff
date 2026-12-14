@@ -218,7 +218,8 @@ Architecture rules worth keeping:
    with a searchable sidebar, and the title plus Revert/Save bridged into the
    window toolbar (`sceneBridgingOptions`). Edits live in a `SettingsModel` draft until Save;
    closing with unsaved changes asks. Panel opacity and the global shortcut
-   apply at once. `HANDZOFF_SNAPSHOT_SETTINGS=<png>` (autotest) renders every
+   apply at once. `open handzoff://settings` opens it (Raycast, or a live
+   check with `screencapture -l`). `HANDZOFF_SNAPSHOT_SETTINGS=<png>` (autotest) renders every
    pane as `<png-base>-<pane>.png`; `HANDZOFF_SNAPSHOT_SETTINGS_PANE` picks one.
  - **App Settings overrides:** the app's Settings window edits every config
    var (workspace root, context dir, MAX_PARALLEL, POLL_INTERVAL,

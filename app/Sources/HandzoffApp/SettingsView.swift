@@ -92,6 +92,7 @@ struct SettingsView: View {
                 }
             }
             .formStyle(.grouped)
+            .modifier(ClearToolbar())
             .navigationTitle(current.title)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
@@ -190,6 +191,17 @@ private struct GlassCapsule: ViewModifier {
             content
                 .background(Capsule().fill(Color.primary.opacity(0.07)))
                 .overlay(ring)
+        }
+    }
+}
+
+/// Lets the form show through the toolbar instead of under a solid bar.
+private struct ClearToolbar: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content.toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        } else {
+            content
         }
     }
 }

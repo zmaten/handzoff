@@ -44,6 +44,9 @@ final class SettingsWindow: NSObject, NSWindowDelegate {
                               backing: .buffered, defer: false)
         window.title = "Handzoff Settings"
         window.toolbarStyle = .unified
+        // no grey title band pasted over the form: the form runs up under a
+        // transparent toolbar, as in System Settings
+        window.titlebarAppearsTransparent = true
         window.contentViewController = hosting
         window.setContentSize(NSSize(width: 760, height: 560))
         window.contentMinSize = NSSize(width: 700, height: 480)

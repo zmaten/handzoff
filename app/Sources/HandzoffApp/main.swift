@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls where !RaycastBridge.handle(url, store: store) {
             if url.host == "open", panel?.isVisible != true { togglePanel() }
+            if url.host == "settings" { openSettings() }
         }
     }
 
