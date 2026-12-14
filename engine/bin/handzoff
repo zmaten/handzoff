@@ -64,6 +64,7 @@ Sessions
 Pull requests
   pr KEY [TITLE]        commit the open work, push the ticket branch, open a draft pull request
   pr-title KEY          print the title `pr` would use
+  pr-body KEY           print the description `pr` would use
   pr-sync [KEY]         refresh state/prs.json (checks, reviews, merges) from GitHub
   pr-fix KEY            hand the failing checks of the pull request to the agent
   pr-review KEY         hand the unresolved review comments to the agent
@@ -170,7 +171,7 @@ touch "$PROCESSED"
 for _var in MAX_PARALLEL POLL_INTERVAL JQL UI_JQL AGENT_PROMPT ANALYZE_PROMPT TEST_PROMPT \
     BASE_BRANCH SANDBOX_WRITE_DIRS AGENT_READ_DIRS \
     TEST_STACK_UP TEST_STACK_DOWN TEST_STACK_PORT_FIRST TEST_STACK_PORT_LAST \
-    PR_TITLE PR_DRAFT PR_JIRA_LINK PR_JIRA_STATUS PR_CLEANUP_MERGED PR_FIX_PROMPT PR_REVIEW_PROMPT \
+    PR_TITLE PR_BODY PR_DRAFT PR_JIRA_LINK PR_JIRA_STATUS PR_CLEANUP_MERGED PR_FIX_PROMPT PR_REVIEW_PROMPT \
     PR_LIST_FILTER REVIEW_PROMPT REVIEW_ANY_AUTHOR; do
   if _value=$(_override "$_var"); then export "$_var"="$_value"; fi
 done
@@ -757,7 +758,7 @@ record_agent_finish() {
   done
   # Copy the artifacts to the central context dir: the app and later phases
   # read them from there, whichever repo's worktree the agent ran in.
-  for f in summary.md analysis.md test-report.md pr-title.txt review-reply.md; do
+  for f in summary.md analysis.md test-report.md pr-title.txt pr-body.md review-reply.md; do
     [[ -f "$wt/$key-$f" ]] && { cp "$wt/$key-$f" "$CONTEXT_DIR/$key-$f" 2>/dev/null || true; }
   done
   # An Analysis workitem's deliverable is pasted into Jira, so render the
@@ -1158,6 +1159,10 @@ launch_agent() { # $1=key $2=primary repo $3=mode $4=prompt override
   # `handzoff pr` titles the pull request with this line (see pr_title)
   if [[ "$mode" == "implement" && -z "$prompt_override" ]]; then
     prompt+=$'\n\nWhen the implementation is done, also write '"$key"$'-pr-title.txt in the repository root: one line that would make a good pull request title for the change (imperative mood, at most 70 characters, no ticket key, no type prefix, no trailing period), in the language the commit history of the repository uses.'
+    # ... and describes it with this file (see pr_body)
+    if [[ "${PR_BODY:-agent}" != "summary" ]]; then
+      prompt+=$'\n\nAlso write '"$key"$'-pr-body.md in the repository root: the pull request description, written for a reviewer who has not seen the ticket. Say why the change is needed, what it changes and how to verify it, in a few short paragraphs or bullets. Leave out your working notes, the ticket key and links, and a list of every file touched. Write it in the language the commit history of the repository uses.'
+    fi
   fi
   # neutral multi-repo facts — no encouragement either way
   local wtlist=""
@@ -1506,24 +1511,35 @@ pr_title() { # $1=key
   print -r -- "$template" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//'
 }
 
-# Description of a ticket's pull requests: the Jira link, the implementation
-# summary without its model stamp (that line is for the local copy, not for
-# reviewers), and the verdict of a test run when that was the last thing run.
+# Description of a ticket's pull requests: the Jira link, then the text the
+# implementing agent wrote for reviewers (KEY-pr-body.md) or, with
+# PR_BODY=summary or when it wrote none, the implementation summary without its
+# model stamp (that line is for the local copy, not for reviewers), and the
+# verdict of a test run when that was the last thing run.
 pr_body() { # $1=key
-  local key=$1 summary="$CONTEXT_DIR/$1-summary.md" wt verdict
-  for wt in $(ticket_worktrees "$key"); do
-    if [[ "$wt/$key-summary.md" -nt "$summary" ]]; then summary="$wt/$key-summary.md"; fi
-  done
+  local key=$1 text="" verdict
+  if [[ "${PR_BODY:-agent}" != "summary" ]]; then text=$(newest_artifact "$key" pr-body.md); fi
+  [[ -n "$text" && -s "$text" ]] || text=$(newest_artifact "$key" summary.md)
   if [[ "${JIRA_SITE:-}" == http*://?* ]]; then
     print -r -- "Jira: [$key](${JIRA_SITE%/}/browse/$key)"$'\n'
   fi
-  if [[ -f "$summary" ]]; then
-    perl -0pe 's/(\s*\n---\n+\*Generated with: [^\n]*\*\s*)+\z/\n/' "$summary"
+  if [[ -n "$text" ]]; then
+    perl -0pe 's/(\s*\n---\n+\*Generated with: [^\n]*\*\s*)+\z/\n/' "$text"
   fi
   if [[ "$(agent_field "$key" mode)" == "test" ]]; then
     verdict=$(agent_field "$key" testResult)
     if [[ -n "$verdict" ]]; then print -r -- $'\n'"Test run: ${(U)verdict}"; fi
   fi
+  return 0
+}
+# Path of the newest copy of a generated ticket file (context dir or a
+# worktree), or nothing when there is none.
+newest_artifact() { # $1=key $2=suffix, e.g. summary.md
+  local best="$CONTEXT_DIR/$1-$2" wt
+  for wt in $(ticket_worktrees "$1"); do
+    if [[ "$wt/$1-$2" -nt "$best" ]]; then best="$wt/$1-$2"; fi
+  done
+  if [[ -f "$best" ]]; then print -r -- "$best"; fi
   return 0
 }
 
@@ -2707,6 +2723,10 @@ Continue working on ticket $key from where you left off. Do not ask again unless
   pr-title)
     require_key pr-title "${2:-}"
     pr_title "$2"
+    ;;
+  pr-body)
+    require_key pr-body "${2:-}"
+    pr_body "$2"
     ;;
   pr-sync)
     [[ -z "${2:-}" ]] || require_key pr-sync "$2"

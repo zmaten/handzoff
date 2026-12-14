@@ -288,7 +288,9 @@ Panel position can pin it to either place instead.
 Click a row that is ready for review: the sheet shows the agent's summary, the
 changed files and a title you can edit. **Open draft pull request** commits the
 changes, pushes the ticket branch and opens one pull request per changed
-repository, with the summary as its description. This needs the GitHub CLI.
+repository. Its description is one the agent wrote for reviewers while
+implementing, or the summary when there is none (`PR_BODY=summary` in
+`config.env` always uses the summary). This needs the GitHub CLI.
 
 | Row says | Meaning | What you can do |
 |---|---|---|

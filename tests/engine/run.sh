@@ -53,6 +53,7 @@ case $prompt in
   IMPLEMENT*) print summary >$key-summary.md
               print change >feature.txt
               print "Add the feature" >$key-pr-title.txt
+              [[ $prompt == *"$key-pr-body.md"* ]] && print "Why and how to verify" >$key-pr-body.md
               [[ -d $HOME/src/RepoB/.worktrees/$key ]] && print change >$HOME/src/RepoB/.worktrees/$key/other.txt ;;
   Checks*|Reviewers*) print -r -- "$prompt" >$HOME/followup-prompt.txt ;;
   "You are reviewing"*)
@@ -272,8 +273,12 @@ check "the ticket branch is pushed with the agent's change only" \
 check "the commit carries the title" '[[ "$(git -C $RA log -1 --format=%s feat/TST-3)" == "feat: TST-3 Add the feature" ]]'
 check "one draft pull request per changed repo, into the base branch" \
   '[[ $(grep -c "pr create --draft --head feat/TST-3 --base main" $G/calls.log) == 2 ]]'
-check "the description has the Jira link and the summary, not the model stamp" \
-  '[[ "$(<$G/body-1.md)" == *"[TST-3](http://127.0.0.1:9/browse/TST-3)"*summary* && "$(<$G/body-1.md)" != *"Generated with"* ]]'
+check "the description has the Jira link and the agent's text for reviewers" \
+  '[[ "$(<$G/body-1.md)" == *"[TST-3](http://127.0.0.1:9/browse/TST-3)"*"Why and how to verify"* && "$(<$G/body-1.md)" != *summary* ]]'
+check "PR_BODY=summary uses the summary, not the model stamp" \
+  '[[ "$(PR_BODY=summary $ENGINE pr-body TST-3 2>/dev/null)" == *summary* && "$(PR_BODY=summary $ENGINE pr-body TST-3 2>/dev/null)" != *"Generated with"* ]]'
+check "without the agent's text the summary is used" \
+  '[[ "$(rm -f $W3/TST-3-pr-body.md $W3B/TST-3-pr-body.md $CTX/TST-3-pr-body.md; $ENGINE pr-body TST-3 2>/dev/null)" == *summary* ]]'
 check "each pull request names the other" \
   '[[ "$(<$G/body-1.md)" == *"Related pull requests for TST-3"*"/RepoB/pull/2"* && "$(<$G/body-2.md)" == *"/RepoA/pull/1"* ]]'
 check "prs.json records both as open drafts" \
