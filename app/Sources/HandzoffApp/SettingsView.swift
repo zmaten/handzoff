@@ -19,6 +19,7 @@ struct SettingsView: View {
     @UState private var testPrompt = ""
     @AppStorage(PanelOpacity.key) private var panelOpacity = PanelOpacity.default
     @AppStorage(GlobalShortcut.key) private var globalShortcut = GlobalShortcut.default.rawValue
+    @AppStorage(PanelPlacement.key) private var panelPlacement = PanelPlacement.default.rawValue
 
     var body: some View {
         ScrollView {
@@ -48,6 +49,16 @@ struct SettingsView: View {
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
+                    Picker("Panel position", selection: $panelPlacement) {
+                        ForEach(PanelPlacement.allCases) { placement in
+                            Text(placement.label).tag(placement.rawValue)
+                        }
+                    }
+                    .font(.caption)
+                    .controlSize(.small)
+                    Text("Follow how it opens: under the menu bar icon after a click, centred on the screen with the pointer after the keyboard shortcut. Applies the next time the panel opens.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
                 }
 
                 section("Keyboard") {

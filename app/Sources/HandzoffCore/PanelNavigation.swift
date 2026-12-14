@@ -145,3 +145,56 @@ public enum GlobalShortcut: String, CaseIterable, Identifiable, Sendable {
         }
     }
 }
+
+/// Where the panel opens. By default it follows how it was opened: a click on
+/// the menu bar icon drops it under the icon, the global shortcut centres it
+/// on the screen the pointer is on, where the user is already looking.
+public enum PanelPlacement: String, CaseIterable, Identifiable, Sendable {
+    case byTrigger = "trigger"
+    case centered
+    case underIcon = "menu-bar"
+
+    /// UserDefaults key holding the raw value.
+    public static let key = "panelPlacement"
+    public static let `default` = PanelPlacement.byTrigger
+
+    public var id: String { rawValue }
+
+    public static func stored(_ raw: String?) -> PanelPlacement {
+        raw.flatMap(PanelPlacement.init(rawValue:)) ?? .default
+    }
+
+    public var label: String {
+        switch self {
+        case .byTrigger: return "Follow how it opens"
+        case .centered: return "Always centred"
+        case .underIcon: return "Always under the menu bar icon"
+        }
+    }
+
+    public func centers(fromKeyboard: Bool) -> Bool {
+        switch self {
+        case .byTrigger: return fromKeyboard
+        case .centered: return true
+        case .underIcon: return false
+        }
+    }
+
+    /// Gap between the menu bar icon and the panel, and the panel and the
+    /// screen's edges.
+    static let gap: CGFloat = 8
+
+    /// The panel's top edge. It stays fixed while the list grows and shrinks,
+    /// so a centred panel sits a fifth of the way down the screen instead of
+    /// at its middle, where every change in height would move it.
+    public static func top(centered: Bool, icon: CGRect, screen: CGRect) -> CGFloat {
+        centered ? screen.maxY - (screen.height / 5).rounded() : icon.minY - gap
+    }
+
+    /// The panel's left edge: centred on the screen or under the icon, and
+    /// never past the screen's sides.
+    public static func left(centered: Bool, width: CGFloat, icon: CGRect, screen: CGRect) -> CGFloat {
+        let x = (centered ? screen.midX : icon.midX) - width / 2
+        return max(screen.minX + 4, min(x, screen.maxX - width - 4))
+    }
+}
