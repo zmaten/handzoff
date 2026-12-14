@@ -1877,20 +1877,21 @@ struct TicketRow: View {
     /// right-click menu and the row's "…" button.
     private var moreMenuEntries: [RowMenuEntry] {
         var entries: [RowMenuEntry] = [
-            .submenu("Open", [
-                .action("Analysis", enabled: hasAnalysis, onOpenAnalysis),
-                .action("Implementation summary", enabled: hasSummary, onOpenSummary),
-                .action("Test report", enabled: hasTestReport, onOpenTestReport),
-                .action("Agent log", onOpenLog),
+            .submenu("Open", symbol: "arrow.up.forward.app", [
+                .action("Analysis", symbol: "doc.text.magnifyingglass", enabled: hasAnalysis, onOpenAnalysis),
+                .action("Implementation summary", symbol: "doc.text", enabled: hasSummary, onOpenSummary),
+                .action("Test report", symbol: "testtube.2", enabled: hasTestReport, onOpenTestReport),
+                .action("Agent log", symbol: "list.bullet.rectangle", onOpenLog),
                 .divider,
-                .action("Worktree in VS Code", enabled: hasWorktree, onOpenWorktree),
-                .action("Worktree in Finder", enabled: hasWorktree, onRevealWorktree),
-                .action("Worktree in OpenCode", enabled: hasWorktree, onOpenInOpenCode),
-                .action("Worktree in T3 Code", enabled: hasWorktree, onOpenInT3),
+                .action("Worktree in VS Code", symbol: "chevron.left.forwardslash.chevron.right",
+                        enabled: hasWorktree, onOpenWorktree),
+                .action("Worktree in Finder", symbol: "folder", enabled: hasWorktree, onRevealWorktree),
+                .action("Worktree in OpenCode", symbol: "terminal", enabled: hasWorktree, onOpenInOpenCode),
+                .action("Worktree in T3 Code", symbol: "macwindow", enabled: hasWorktree, onOpenInT3),
             ]),
-            .submenu("Session", enabled: hasSession, [
-                .action("Continue session", onContinueSession),
-                .action("View transcript", onViewTranscript),
+            .submenu("Session", symbol: "bubble.left.and.bubble.right", enabled: hasSession, [
+                .action("Continue session", symbol: "play", onContinueSession),
+                .action("View transcript", symbol: "text.alignleft", onViewTranscript),
             ]),
             .action("Open in Jira", symbol: "arrow.up.right.square", onJira),
             .action(pullRequestMenuTitle, symbol: "arrow.triangle.pull", enabled: showsPullRequest, onOpenPullRequest),
@@ -1903,21 +1904,21 @@ struct TicketRow: View {
             if snoozed {
                 entries.append(.action("Unsnooze", symbol: "bell", onUnsnooze))
             } else {
-                entries.append(.submenu("Snooze", [
-                    .action("1 hour") { onSnooze(1) },
-                    .action("Until tomorrow") { onSnooze(24) },
-                    .action("One week") { onSnooze(168) },
+                entries.append(.submenu("Snooze", symbol: "moon.zzz", [
+                    .action("1 hour", symbol: "clock") { onSnooze(1) },
+                    .action("Until tomorrow", symbol: "sunrise") { onSnooze(24) },
+                    .action("One week", symbol: "calendar") { onSnooze(168) },
                 ]))
             }
         }
         let confirmDelete = $pendingDelete
         entries += [
             .divider,
-            .submenu("Maintenance", [
-                .action("Re-fetch ticket context", onRefetch),
+            .submenu("Maintenance", symbol: "gearshape", [
+                .action("Re-fetch ticket context", symbol: "arrow.down.circle", onRefetch),
                 .divider,
-                .action("Delete worktrees…", destructive: true) { confirmDelete.wrappedValue = true },
-                .action("Delete row…", destructive: true) { confirmDelete.wrappedValue = false },
+                .action("Delete worktrees…", symbol: "trash", destructive: true) { confirmDelete.wrappedValue = true },
+                .action("Delete row…", symbol: "xmark.bin", destructive: true) { confirmDelete.wrappedValue = false },
             ]),
         ]
         return entries
@@ -2154,7 +2155,7 @@ struct RowActionStyle: ButtonStyle {
 /// button (a native menu built per click) show the same items.
 indirect enum RowMenuEntry {
     case item(title: String, symbol: String?, enabled: Bool, destructive: Bool, run: () -> Void)
-    case submenu(title: String, enabled: Bool, children: [RowMenuEntry])
+    case submenu(title: String, symbol: String?, enabled: Bool, children: [RowMenuEntry])
     case divider
 
     static func action(_ title: String, symbol: String? = nil, enabled: Bool = true,
@@ -2162,8 +2163,9 @@ indirect enum RowMenuEntry {
         .item(title: title, symbol: symbol, enabled: enabled, destructive: destructive, run: run)
     }
 
-    static func submenu(_ title: String, enabled: Bool = true, _ children: [RowMenuEntry]) -> RowMenuEntry {
-        .submenu(title: title, enabled: enabled, children: children)
+    static func submenu(_ title: String, symbol: String? = nil, enabled: Bool = true,
+                        _ children: [RowMenuEntry]) -> RowMenuEntry {
+        .submenu(title: title, symbol: symbol, enabled: enabled, children: children)
     }
 
     /// Shows the entries as a native menu: under `anchor` when one is given
@@ -2191,16 +2193,26 @@ indirect enum RowMenuEntry {
             case let .item(title, symbol, enabled, _, run):
                 let item = ClosureMenuItem(title: title, run: run)
                 item.isEnabled = enabled
-                if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+                setSymbol(symbol, on: item)
                 menu.addItem(item)
-            case let .submenu(title, enabled, children):
+            case let .submenu(title, symbol, enabled, children):
                 let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
                 item.submenu = nsMenu(children)
+                setSymbol(symbol, on: item)
                 item.isEnabled = enabled
                 menu.addItem(item)
             }
         }
         return menu
+    }
+
+    /// From the macOS 27 SDK on, AppKit hides menu item images unless the
+    /// item asks to show them.
+    @MainActor
+    private static func setSymbol(_ symbol: String?, on item: NSMenuItem) {
+        guard let symbol else { return }
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        if #available(macOS 27.0, *) { item.preferredImageVisibility = .visible }
     }
 }
 
@@ -2241,9 +2253,13 @@ struct RowMenuContent: View {
                 if let symbol { Label(title, systemImage: symbol).labelStyle(.titleAndIcon) } else { Text(title) }
             }
             .disabled(!enabled)
-        case let .submenu(title, enabled, children):
-            Menu(title) { RowMenuContent(entries: children) }
-                .disabled(!enabled)
+        case let .submenu(title, symbol, enabled, children):
+            Menu {
+                RowMenuContent(entries: children)
+            } label: {
+                if let symbol { Label(title, systemImage: symbol).labelStyle(.titleAndIcon) } else { Text(title) }
+            }
+            .disabled(!enabled)
         }
     }
 }
