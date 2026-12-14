@@ -52,6 +52,9 @@ final class Store: ObservableObject {
     ]
 
     @Published var tickets: [Ticket] = []
+    /// An agent review whose findings the panel should open (a notification's
+    /// "Show review"); the panel clears it once the sheet is up.
+    @Published var requestedFindings: String?
     /// Named JQL sections. The list order is the board order.
     @Published var sections: [TicketSection] = []
     /// Section ids the user has collapsed. Persisted across panel/restart.
@@ -477,7 +480,7 @@ final class Store: ObservableObject {
                           let previous = self.agentStates.entries[key],
                           previous.exit == nil, exit == 0 else { continue }
                     if ReviewKey.isReview(key) {
-                        if !Self.usesMadeUpData { self.announceReview(newReviews.entries[key]) }
+                        if !Self.usesMadeUpData { self.announceReview(key: key, newReviews.entries[key]) }
                         continue
                     }
                     self.notifier.postFinished(key: key, files: entry.files ?? 0, exit: exit)

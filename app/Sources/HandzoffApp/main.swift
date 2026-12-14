@@ -136,6 +136,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         notifier.onOpenPage = { [weak self] address in
             self?.store.openWebPage(address)
         }
+        notifier.onShowReview = { [weak self] key in
+            guard let self, ReviewKey.isReview(key) else { return }
+            self.store.requestedFindings = key
+            if self.panel?.isVisible != true { self.showPanel(fromKeyboard: false) }
+            NSApp.activate(ignoringOtherApps: true)
+        }
         notifier.activate()
 
         keyboard.onClose = { [weak self] in self?.hidePanel(restoreFocus: true) }
