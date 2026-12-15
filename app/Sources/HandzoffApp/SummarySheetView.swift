@@ -170,6 +170,8 @@ struct SummarySheetView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .controlSize(.small)
+                .fixedSize()
+                .frame(maxWidth: .infinity)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
@@ -334,7 +336,7 @@ struct SummarySheetView: View {
                     TextField("Pull request title", text: $title)
                         .textFieldStyle(.roundedBorder)
                         .font(.caption)
-                    Button(store.config.pullRequestDraft ? "Open draft pull request" : "Open pull request") {
+                    Button(store.config.pullRequestDraft ? "Draft PR" : "Open PR") {
                         publish()
                     }
                     .buttonStyle(.borderedProminent)
