@@ -28,20 +28,34 @@ private struct PanelMetricsKey: PreferenceKey {
 private enum PanelMode: String, CaseIterable, Identifiable {
     case inbox, board, prs, archive
     var id: String { rawValue }
+
+    /// UserDefaults key of the tab the panel showed last.
+    static let lastKey = "panel.lastTab"
+
+    /// The tab a new panel opens on: the last one shown, Board at first.
+    /// The autotest and the demo ignore the stored tab, so their boards stay
+    /// the same from run to run.
+    static var initial: PanelMode {
+        let environment = ProcessInfo.processInfo.environment
+        if let raw = environment["HANDZOFF_SNAPSHOT_TAB"] { return PanelMode(rawValue: raw) ?? .board }
+        guard environment["HANDZOFF_AUTOTEST"] == nil, environment["HANDZOFF_DEMO"] == nil else { return .board }
+        return UserDefaults.standard.string(forKey: lastKey).flatMap(PanelMode.init(rawValue:)) ?? .board
+    }
 }
 
 struct PanelView: View {
     /// Key presses in the panel window; nil where no window feeds any.
     var keyboard: PanelKeyboard?
-    /// Opened from the keyboard: the first row starts selected.
+    /// Opened from the keyboard. The panel opens on the tab bar either way;
+    /// kept for the caller, which still says how it was opened.
     var startsSelected = false
     /// Called with the height the window needs to show every ticket without
     /// scrolling. Nil when the view is hosted somewhere that can't resize.
     var onResizeContent: ((CGFloat) -> Void)?
     @UEnvironmentObject var store: Store
-    // HANDZOFF_SNAPSHOT_TAB lets the autotest snapshot capture any tab
-    @UState private var viewMode: PanelMode = PanelMode(
-        rawValue: ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT_TAB"] ?? "") ?? .board
+    // the tab last looked at; HANDZOFF_SNAPSHOT_TAB lets the autotest
+    // snapshot capture any tab
+    @UState private var viewMode: PanelMode = PanelMode.initial
     @UState private var summaryTicket: Ticket?
     @UState private var errorPopupTicket: Ticket?
     @UState private var questionTicket: Ticket?
@@ -373,8 +387,17 @@ struct PanelView: View {
                 .hidden()
         )
         .onReceive(keyPresses) { handle($0) }
+        .onChange(of: viewMode) { mode in
+            UserDefaults.standard.set(mode.rawValue, forKey: PanelMode.lastKey)
+        }
         .onAppear {
-            guard cursor == nil, let index = Self.initialCursor(startsSelected) else { return }
+            guard cursor == nil, let index = Self.initialCursor() else {
+                // the keyboard starts on the tab bar, at the tab shown last;
+                // after the window has made the search field first responder
+                onTabs = true
+                DispatchQueue.main.async { if onTabs { keyboard?.endEditing() } }
+                return
+            }
             let stops = stops()
             guard !stops.isEmpty else { return }
             let stop = stops[min(index.stop, stops.count - 1)].nav
@@ -387,15 +410,13 @@ struct PanelView: View {
         keyboard?.keys.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()
     }
 
-    /// Which stop starts selected: the first one when the panel was opened
-    /// from the keyboard. `HANDZOFF_SNAPSHOT_CURSOR=<stop>[:<slot>]` picks one
-    /// for the autotest snapshot.
-    private static func initialCursor(_ startsSelected: Bool) -> (stop: Int, slot: Int)? {
-        if let raw = ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT_CURSOR"] {
-            let parts = raw.split(separator: ":").compactMap { Int($0) }
-            if let stop = parts.first { return (max(stop, 0), parts.count > 1 ? parts[1] : 0) }
-        }
-        return startsSelected ? (0, 0) : nil
+    /// The stop `HANDZOFF_SNAPSHOT_CURSOR=<stop>[:<slot>]` selects for the
+    /// autotest snapshot; nil otherwise, and the panel opens on the tab bar.
+    private static func initialCursor() -> (stop: Int, slot: Int)? {
+        guard let raw = ProcessInfo.processInfo.environment["HANDZOFF_SNAPSHOT_CURSOR"] else { return nil }
+        let parts = raw.split(separator: ":").compactMap { Int($0) }
+        guard let stop = parts.first else { return nil }
+        return (max(stop, 0), parts.count > 1 ? parts[1] : 0)
     }
 
     /// What the list area shows in place of the list.
@@ -448,9 +469,6 @@ struct PanelView: View {
                 return fold + ticketStops(group.shown, section)
             }
         }
-        func header(_ id: UUID) -> Stop {
-            Stop(nav: NavStop(id: Self.headerID(id))) { _ in store.toggleSectionCollapsed(id) }
-        }
         if onlineMode {
             guard store.searchError == nil else { return [] }
             return store.searchResults.map { ticket in
@@ -485,7 +503,6 @@ struct PanelView: View {
             for result in results {
                 let collapsed = result.section.collapsible
                     && store.collapsedSections.contains(result.section.id)
-                if result.section.collapsible { stops.append(header(result.section.id)) }
                 if result.error == nil && !collapsed {
                     stops += sectionStops(store.sortedByUrgency(result.tickets), result.section.id.uuidString)
                 }
@@ -493,7 +510,6 @@ struct PanelView: View {
             if !manual.isEmpty { stops += sectionStops(store.sortedByUrgency(manual), "manual") }
             if !snoozed.isEmpty {
                 let id = Store.snoozedSection.id
-                stops.append(header(id))
                 if !store.collapsedSections.contains(id) {
                     stops += sectionStops(store.sortedByUrgency(snoozed), id.uuidString)
                 }
@@ -503,7 +519,6 @@ struct PanelView: View {
     }
 
     private static func stopID(_ section: String, _ key: String) -> String { "row/\(section)/\(key)" }
-    private static func headerID(_ id: UUID) -> String { "header/\(id.uuidString)" }
     private static func foldID(_ section: String, _ group: String) -> String { "fold/\(section)/\(group)" }
 
     private func handle(_ key: PanelKey) {
@@ -511,7 +526,7 @@ struct PanelView: View {
         case let .tab(index):
             guard PanelMode.allCases.indices.contains(index) else { return }
             switchMode(PanelMode.allCases[index])
-        case .search:
+        case .search, .type:
             focusSearch()
         case .escape:
             // first the search, then the panel
@@ -762,8 +777,6 @@ struct PanelView: View {
                                       cached: result.cachedAt != nil)
                     }
                     .buttonStyle(.plain)
-                    .background(CursorHighlight(shown: slot(Self.headerID(result.section.id)) != nil))
-                    .scrollStop(Self.headerID(result.section.id))
                 } else {
                     sectionHeader(result.section.name, tickets: tickets,
                                   cached: result.cachedAt != nil)
@@ -801,8 +814,6 @@ struct PanelView: View {
                           chevron: collapsed ? "chevron.right" : "chevron.down")
         }
         .buttonStyle(.plain)
-        .background(CursorHighlight(shown: slot(Self.headerID(id)) != nil))
-        .scrollStop(Self.headerID(id))
         if !collapsed {
             sectionRows(sorted, sectionKey: id.uuidString)
         }
