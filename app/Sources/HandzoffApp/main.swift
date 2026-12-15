@@ -45,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         for url in urls where !RaycastBridge.handle(url, store: store) {
             if url.host == "open", panel?.isVisible != true { togglePanel() }
             // the right-click menu, for a live look (`screencapture`) without a click
-            if url.host == "menu" { DispatchQueue.main.async { self.showStatusMenu() } }
+            if url.host == "menu" { DispatchQueue.main.async { self.popUpStatusMenu() } }
             if url.host == "settings" {
                 // handzoff://settings?pane=testing opens one pane
                 let pane = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?

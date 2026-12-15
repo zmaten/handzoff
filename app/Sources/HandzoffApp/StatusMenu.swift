@@ -83,14 +83,29 @@ extension AppDelegate {
             || event.modifierFlags.contains(.control)
     }
 
+    /// A right click: the menu is the item's for this one click, so the
+    /// system places it under the menu bar (a menu bar with a notch is taller
+    /// than the icon's button) and highlights the icon; afterwards the item
+    /// has no menu again and a left click toggles the panel.
     func showStatusMenu() {
-        guard let button = statusItem?.button else { return }
+        guard let item = statusItem else { return }
         hidePanel()
-        // popped up under the icon rather than assigned to the item: it opens
-        // the same from a click and from handzoff://menu, and the item keeps
-        // no menu, so a left click still toggles the panel
+        item.menu = makeStatusMenu()
+        item.button?.performClick(nil)
+        item.menu = nil
+    }
+
+    /// `handzoff://menu`: without a click to track, `performClick` opens no
+    /// menu, so it pops up at the icon's left edge, below the whole menu bar.
+    func popUpStatusMenu() {
+        guard let button = statusItem?.button, let window = button.window else { return }
+        hidePanel()
+        // anchored to the button (a menu popped up in no view does not open
+        // from a background app), at the bottom of the menu bar in its coordinates
+        let barBottom = min(window.frame.minY, window.screen?.visibleFrame.maxY ?? window.frame.minY)
+        let inWindow = window.convertPoint(fromScreen: NSPoint(x: window.frame.minX, y: barBottom - 4))
+        let below = button.convert(inWindow, from: nil).y
         button.highlight(true)
-        let below = button.isFlipped ? button.bounds.maxY + 5 : button.bounds.minY - 5
         makeStatusMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: below), in: button)
         button.highlight(false)
     }
