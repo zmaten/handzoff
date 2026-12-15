@@ -193,26 +193,44 @@ public struct PullRequestStatus: Equatable, Sendable {
         Self.reference(open.filter(matches))
     }
 
-    /// One line for the row: what the pull requests are waiting for.
-    public var summary: String {
+    /// The pill that stands for the pull requests on a row: "#12", or
+    /// "#12 +1" for a ticket spanning repositories.
+    public var pillReference: String {
+        let prs = isOpen ? open : merged
+        guard let first = prs.first else { return "" }
+        return prs.count == 1 ? "#\(first.number)" : "#\(first.number) +\(prs.count - 1)"
+    }
+
+    /// What the pull requests are waiting for, naming them: "Checks failing
+    /// on #7". Notifications use it.
+    public var summary: String { line(naming: true) }
+
+    /// The same for the row's state line, beside the pill: one pull request
+    /// needs no number there ("Checks failing"); several still say which.
+    public var rowLine: String { line(naming: (isOpen ? open : merged).count > 1) }
+
+    private func line(naming: Bool) -> String {
+        func on(_ which: String) -> String { naming ? " on \(which)" : "" }
         guard isOpen else {
-            return allMerged ? "Merged \(reference)" : "Pull request closed"
+            return allMerged ? (naming ? "Merged \(reference)" : "Merged") : "Pull request closed"
         }
         switch need {
-        case .failingChecks: return "Checks failing on \(those { $0.checks == .fail })"
-        case .conflicts: return "Merge conflict on \(those { $0.mergeable == .conflicting })"
+        case .failingChecks: return "Checks failing" + on(those { $0.checks == .fail })
+        case .conflicts: return "Merge conflict" + on(those { $0.mergeable == .conflicting })
         case .changesRequested:
-            return "Changes requested on \(those { $0.hasNewFeedback && $0.review == .changesRequested })"
+            return "Changes requested" + on(those { $0.hasNewFeedback && $0.review == .changesRequested })
         case .comments(let count):
-            return "\(count) unresolved comment\(count == 1 ? "" : "s") on \(those(\.hasNewFeedback))"
-        case .readyToMerge: return "Approved \(reference), ready to merge"
+            return "\(count) unresolved comment\(count == 1 ? "" : "s")" + on(those(\.hasNewFeedback))
+        case .readyToMerge: return naming ? "Approved \(reference), ready to merge" : "Approved, ready to merge"
         case nil:
             if open.contains(where: { $0.checks == .pending }) {
-                return "Checks running on \(those { $0.checks == .pending })"
+                return "Checks running" + on(those { $0.checks == .pending })
             }
-            if open.contains(where: \.draft) { return "Draft \(those(\.draft)), mark it ready when you are" }
-            if open.contains(where: \.answered) { return "Waiting for another look on \(those(\.answered))" }
-            return "Waiting for review on \(reference)"
+            if open.contains(where: \.draft) {
+                return (naming ? "Draft \(those(\.draft))" : "Draft") + ", mark it ready when you are"
+            }
+            if open.contains(where: \.answered) { return "Waiting for another look" + on(those(\.answered)) }
+            return "Waiting for review" + on(reference)
         }
     }
 }

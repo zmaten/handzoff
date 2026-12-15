@@ -1664,25 +1664,6 @@ struct TicketRow: View {
                         .frame(width: snoozed ? nil : 0)
                         .clipped()
                         .opacity(snoozed ? 1 : 0)
-                    // Pull request chip: always in the tree, collapsed without a
-                    // pull request. Its colour is the pull request's own tone,
-                    // which can differ from the row's while local work is pending.
-                    Button(action: onOpenPullRequest) {
-                        HStack(spacing: 2) {
-                            Image(systemName: "arrow.triangle.pull")
-                            Text(pullRequest?.reference ?? "")
-                                .monospacedDigit()
-                        }
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(pullRequestColor)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.leading, 5)
-                    .fixedSize()
-                    .frame(width: showsPullRequest ? nil : 0, alignment: .leading)
-                    .clipped()
-                    .opacity(showsPullRequest ? (settled ? 0.6 : 1) : 0)
-                    .help(pullRequestTooltip)
                     // NEW badge is always in the tree — hidden via opacity.
                     // Conditional insertion here crashed AttributeGraph.
                     // Neutral, not blue: blue is the running tone, and this
@@ -1698,6 +1679,16 @@ struct TicketRow: View {
                     // Archive: when it was settled sits on the key line, so a
                     // settled row needs no detail line of its own
                     Spacer(minLength: 8)
+                    // archived with merged pull requests: their number stays,
+                    // faded, beside the age (the pill is gone with the row's tone)
+                    Text(archivedReference)
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundStyle(Color.secondary.opacity(0.7))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.trailing, archivedReference.isEmpty ? 0 : 6)
+                        .opacity(archivedReference.isEmpty || hovering ? 0 : 1)
                     Text(settledAge ?? "")
                         .font(.caption2)
                         .monospacedDigit()
@@ -1779,6 +1770,31 @@ struct TicketRow: View {
             // a collapsed column also gives back the stack spacing
             .padding(.leading, hovering ? 0 : -8)
 
+            // While a pull request carries the work it takes the Jira
+            // status's place (that status says little then: in review). It
+            // stays under the pointer: it is how the row reaches the pull
+            // request. Grey while local work it lacks is pending.
+            Button(action: onOpenPullRequest) {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.triangle.pull")
+                    Text(pullRequest?.pillReference ?? "")
+                        .monospacedDigit()
+                }
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(pullRequestPillColor)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .overlay(Capsule().stroke(pullRequestPillColor.opacity(0.55), lineWidth: 1))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .frame(width: showsPullRequestPill ? nil : 0, alignment: .trailing)
+            .clipped()
+            .opacity(showsPullRequestPill ? 1 : 0)
+            .padding(.leading, showsPullRequestPill ? 0 : -8)
+            .help(pullRequestTooltip)
+
             if !ticket.status.isEmpty {
                 Text(ticket.status)
                     .font(.caption2)
@@ -1789,10 +1805,10 @@ struct TicketRow: View {
                     .fixedSize()
                     // steps aside on hover, so every row's actions end at
                     // the same edge
-                    .frame(width: quietStatus || hovering ? 0 : nil, alignment: .trailing)
+                    .frame(width: statusHidden ? 0 : nil, alignment: .trailing)
                     .clipped()
-                    .opacity(quietStatus || hovering ? 0 : (settled ? 0.55 : 1))
-                    .padding(.leading, quietStatus || hovering ? -8 : 0)
+                    .opacity(statusHidden ? 0 : (settled ? 0.55 : 1))
+                    .padding(.leading, statusHidden ? -8 : 0)
             }
         }
         .padding(.horizontal, 8)
@@ -1975,6 +1991,15 @@ struct TicketRow: View {
         let count = pullRequest.isOpen ? pullRequest.open.count : pullRequest.merged.count
         return (count > 1 ? "Open pull requests " : "Open pull request ") + pullRequest.reference
     }
+    /// The pull request pill stands where the Jira status would.
+    private var showsPullRequestPill: Bool { showsPullRequest && !settled && pullRequest?.isOpen == true }
+    private var statusHidden: Bool { quietStatus || hovering || showsPullRequestPill }
+    private var pullRequestPillColor: Color { pullRequestStage ? pullRequestColor : .secondary }
+    /// "#215" beside an archived row's age, for merged pull requests.
+    private var archivedReference: String {
+        guard settled, let pullRequest, showsPullRequest else { return "" }
+        return pullRequest.pillReference
+    }
     private var pullRequestColor: Color {
         guard let pullRequest, pullRequest.isOpen else { return .secondary }
         return (pullRequest.ticketState ?? .inReview).color
@@ -2020,7 +2045,7 @@ struct TicketRow: View {
                 ? "Tests passed — click to review and push the changes"
                 : "Tests passed — click to review and open a pull request"
         case .inReview, .prFeedback, .prFailing:
-            return "\(pullRequest?.summary ?? "Pull request open") — click for details"
+            return "\(pullRequest?.rowLine ?? "Pull request open") — click for details"
         default: return " "
         }
     }
