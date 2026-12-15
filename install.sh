@@ -3,7 +3,7 @@
 #
 #   - links the engine CLI into ~/.local/bin as `handzoff` and `hz`
 #   - creates the config and data directories (never overwrites them)
-#   - builds Handzoff.app and installs it into ~/Applications, as a login item
+#   - builds Handzoff.app and installs it into ~/Applications (the app opens itself at login)
 #
 # There is deliberately no LaunchAgent: agents start on demand from the app,
 # Raycast or the CLI.
@@ -122,11 +122,9 @@ xattr -dr com.apple.quarantine "$DEST/Handzoff.app" 2>/dev/null || true
 echo "installed $DEST/Handzoff.app ($(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$DEST/Handzoff.app/Contents/Info.plist"))"
 if (( first_install )); then echo "no Jira set up yet? 'handzoff demo' shows the app on a made-up board"; fi
 
-osascript -e 'tell application "System Events"
-  if not (exists login item "Handzoff") then
-    make login item at end with properties {path:"'"$DEST/Handzoff.app"'", hidden:true}
-  end if
-end tell' >/dev/null 2>&1 || echo "note: could not add the login item"
+# No login item here: the app registers itself to open at login on its first
+# launch (SMAppService) and keeps whatever the user later chose in its menu.
+# An item added by an earlier install is the same entry, so it is left alone.
 
 # `open` hands its own environment to the app, and the app to every agent it
 # starts. Launch with a clean one, as a login item would: variables of the shell

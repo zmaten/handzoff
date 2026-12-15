@@ -14,6 +14,10 @@ enum PanelKey: Equatable {
     case search
     /// Command-1…4: switch to that tab.
     case tab(Int)
+    /// A character typed outside the search field. The keyboard has already
+    /// moved it into the field, where the character lands; the view only
+    /// leaves the tab bar and the list.
+    case type
 }
 
 /// Carries key presses from the panel window to `PanelView`, which owns the
@@ -37,9 +41,10 @@ final class PanelKeyboard {
             let window = event.window.map(ObjectIdentifier.init)
             let code = Int(event.keyCode)
             let characters = event.charactersIgnoringModifiers ?? ""
+            let typed = event.characters ?? ""
             let modifiers = event.modifierFlags.rawValue
             let taken = MainActor.assumeIsolated {
-                self?.take(window: window, code: code, characters: characters,
+                self?.take(window: window, code: code, characters: characters, typed: typed,
                            modifiers: NSEvent.ModifierFlags(rawValue: modifiers)) ?? false
             }
             return taken ? nil : event
@@ -47,16 +52,35 @@ final class PanelKeyboard {
     }
 
     /// True when the press was the panel's and has been sent on.
-    private func take(window: ObjectIdentifier?, code: Int, characters: String,
+    private func take(window: ObjectIdentifier?, code: Int, characters: String, typed: String,
                       modifiers: NSEvent.ModifierFlags) -> Bool {
         guard let panel, window == ObjectIdentifier(panel), panel.attachedSheet == nil else { return false }
         let editor = panel.firstResponder as? NSTextView
         // never take keys from an input method that is composing a character
         if editor?.hasMarkedText() == true { return false }
-        guard let key = Self.key(code: code, characters: characters, modifiers: modifiers,
+        guard let key = Self.key(code: code, characters: characters, typed: typed, modifiers: modifiers,
                                  editing: editor != nil) else { return false }
+        if key == .type {
+            // the press goes on to the search field, now first responder,
+            // and lands after what the field already holds
+            guard let field = Self.searchField(in: panel.contentView), panel.makeFirstResponder(field),
+                  let editor = panel.firstResponder as? NSTextView else { return false }
+            editor.moveToEndOfDocument(nil)
+            keys.send(key)
+            return false
+        }
         keys.send(key)
         return true
+    }
+
+    /// The panel's search field: its only editable text field.
+    private static func searchField(in view: NSView?) -> NSTextField? {
+        guard let view else { return nil }
+        if let field = view as? NSTextField, field.isEditable { return field }
+        for child in view.subviews {
+            if let field = searchField(in: child) { return field }
+        }
+        return nil
     }
 
     /// Takes the keyboard out of the search field, so arrows and Return reach
@@ -67,12 +91,15 @@ final class PanelKeyboard {
 
     /// `editing`: the search field has the keyboard. It keeps everything it
     /// needs for typing; only the keys that leave it are taken.
-    static func key(code: Int, characters: String, modifiers: NSEvent.ModifierFlags,
+    /// `typed`: the characters with Shift applied, for `.type`.
+    static func key(code: Int, characters: String, typed: String = "", modifiers: NSEvent.ModifierFlags,
                     editing: Bool) -> PanelKey? {
         let held = modifiers.intersection([.command, .control, .option, .shift])
         if held == .command, let digit = Int(characters), (1...4).contains(digit) {
             return .tab(digit - 1)
         }
+        // Shift only capitalises: a typed character starts a search
+        if held == .shift, !editing, isPrintable(typed) { return .type }
         guard held.isEmpty else { return nil }
         switch code {
         case kVK_DownArrow: return .move(.down)
@@ -85,7 +112,17 @@ final class PanelKeyboard {
         case kVK_LeftArrow: return .move(.left)
         case kVK_RightArrow: return .move(.right)
         case kVK_Return, kVK_ANSI_KeypadEnter, kVK_Space: return .activate
-        default: return characters == "/" ? .search : nil
+        default:
+            if characters == "/" { return .search }
+            return isPrintable(typed) ? .type : nil
+        }
+    }
+
+    /// Text a key types: no control characters, no function keys (AppKit
+    /// reports those in the private use area).
+    private static func isPrintable(_ text: String) -> Bool {
+        !text.isEmpty && text.unicodeScalars.allSatisfy {
+            !CharacterSet.controlCharacters.contains($0) && !(0xE000...0xF8FF).contains($0.value)
         }
     }
 }

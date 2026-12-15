@@ -263,6 +263,7 @@ testPullRequests()
 testPullRequestList()
 testReviews()
 testPanelNavigation()
+testStatusMenu()
 testProperties()
 
 print("== \(T.passed) passed, \(T.failures) failed ==")
@@ -1362,4 +1363,20 @@ func testReviews() {
     let agents = AgentsFile.load(from: dir).entries
     checkEqual(agents["rv_a_b-1"]?.errorPhase, .review, "a failed review names its phase")
     check(agents.count == 2 && agents["ABC-1"]?.errorPhase == nil, "an unknown phase reads as none")
+}
+
+func testStatusMenu() {
+    checkEqual(StatusMenuText.agents(running: 0, paused: 0), "No agents running", "no agents")
+    checkEqual(StatusMenuText.agents(running: 1, paused: 0), "1 agent running", "one agent")
+    checkEqual(StatusMenuText.agents(running: 3, paused: 1), "3 agents running · 1 paused", "running and paused")
+
+    checkEqual(ReleaseVersion.numbers("v1.1.0-58-g46a3c0a"), [1, 1, 0], "a build after a release reads as that release")
+    check(ReleaseVersion.numbers("dev") == nil && ReleaseVersion.numbers("46a3c0a") == nil,
+          "a build without a tag has no version")
+    check(ReleaseVersion.isNewer("v1.2.0", than: "v1.1.0-58-g46a3c0a"), "a later release is an update")
+    check(!ReleaseVersion.isNewer("v1.1.0", than: "v1.1.0-58-g46a3c0a"), "a build after a release is not behind it")
+    check(ReleaseVersion.isNewer("v1.10.0", than: "v1.9.3"), "numbers compare as numbers")
+    check(!ReleaseVersion.isNewer("v1.1", than: "v1.1.0") && ReleaseVersion.isNewer("v1.1.1", than: "v1.1"),
+          "a missing part counts as zero")
+    check(!ReleaseVersion.isNewer("v2.0.0", than: "dev"), "a build without a tag is never told to update")
 }
