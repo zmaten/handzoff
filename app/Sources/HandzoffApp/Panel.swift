@@ -1997,7 +1997,11 @@ struct TicketRow: View {
     /// Every state line reads "<State> — <what a click does>".
     private var detailText: String {
         if failed { return failureText }
-        if working { return logTail ?? " " }
+        if working {
+            // until the agent writes its first line the row still says it runs
+            let tail = (logTail ?? "").trimmingCharacters(in: .whitespaces)
+            return tail.isEmpty ? "Starting…" : tail
+        }
         if publishing { return "Publishing — committing, pushing, opening the pull request" }
         switch state {
         case .needsInput:
@@ -2024,7 +2028,6 @@ struct TicketRow: View {
     /// Two lines mean not started or archived; every state in the pipeline
     /// has a line, so a row does not shrink and grow as it moves along.
     private var hasDetail: Bool {
-        if working { return !(logTail ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
         if publishing || failed { return true }
         if settled { return false }
         switch state {
