@@ -81,6 +81,9 @@ extension Store {
         demoStoryFile(.summary, hero, step >= 6 ? Self.demoSummary : nil)
         demoStoryFile(.testReport, hero, step >= 7 ? Self.demoTestReport : nil)
         demoStoryFile(.summary, "WEB-412", step >= 5 ? Self.demoOtherSummary : nil)
+        // the agent's pull request draft, so the review sheet offers no redraft
+        demoStoryFile(.pullRequestBody, hero, step >= 6 ? Self.demoSummary : nil)
+        demoStoryFile(.pullRequestBody, "WEB-412", step >= 5 ? Self.demoOtherSummary : nil)
 
         agentStates.entries = entries
         activeAgents = active

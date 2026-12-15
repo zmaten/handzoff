@@ -26,7 +26,7 @@ struct SettingsDraft: Equatable {
     static let passThrough: [EngineOverride] = [
         .baseBranch, .sandboxWriteDirs, .agentReadDirs,
         .testStackUp, .testStackDown, .testStackPortFirst, .testStackPortLast,
-        .prTitle, .prBody, .prDraft, .prJiraLink, .prJiraStatus, .prCleanupMerged,
+        .prTitle, .prText, .prTextSkill, .prDraft, .prJiraLink, .prJiraStatus, .prCleanupMerged,
         .prFixPrompt, .prReviewPrompt, .prListFilter, .reviewPrompt, .reviewAnyAuthor,
     ]
 

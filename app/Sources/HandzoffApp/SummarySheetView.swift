@@ -142,6 +142,9 @@ struct SummarySheetView: View {
     @UState private var text = ""
     @UState private var repos: [(name: String, files: [String])] = []
     @UState private var title = ""
+    /// The description a new pull request would get, as the engine builds it.
+    @UState private var body_ = ""
+    @UState private var showsPullRequest = false
     /// A publish was started from this sheet, so its outcome is shown here.
     @UState private var published = false
 
@@ -159,16 +162,31 @@ struct SummarySheetView: View {
                 Button("Close") { dismiss() }
                     .keyboardShortcut(.cancelAction)
             }
+            if offersNewPullRequest {
+                Picker("", selection: $showsPullRequest) {
+                    Text("Summary").tag(false)
+                    Text("Pull request description").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.small)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
-                    if !text.isEmpty {
+                    if showsPullRequest && offersNewPullRequest {
+                        if body_.isEmpty {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            MarkdownText(source: body_)
+                        }
+                    } else if !text.isEmpty {
                         MarkdownText(source: text)
                     } else {
                         Text("No summary written by the agent.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                    ForEach(repos, id: \.name) { repo in
+                    ForEach(showsPullRequest && offersNewPullRequest ? [] : repos, id: \.name) { repo in
                         Text(repo.name)
                             .font(.caption.bold())
                             .padding(.top, 4)
@@ -230,11 +248,28 @@ struct SummarySheetView: View {
             Task {
                 let proposed = await store.proposedPullRequestTitle(key)
                 if title.isEmpty { title = proposed }
+                body_ = await store.proposedPullRequestBody(key)
             }
         }
     }
 
     private var status: PullRequestStatus? { store.pullRequestStatus(ticket.key) }
+    /// What the agent has not drafted, and what stands in for it.
+    private var missingDraftNote: String {
+        let noTitle = store.path(.pullRequestTitle, ticket.key) == nil
+        let noBody = store.path(.pullRequestBody, ticket.key) == nil
+        switch (noTitle, noBody) {
+        case (true, false): return "No title from the agent: the ticket title stands in."
+        case (false, true): return "No description from the agent: the summary stands in."
+        default: return "No draft from the agent: the ticket title and the summary stand in."
+        }
+    }
+
+    /// The sheet would open a new pull request, so its description is worth
+    /// a look.
+    private var offersNewPullRequest: Bool {
+        status?.isOpen != true && store.canPublish(ticket) && !store.isAnalysisTicket(ticket.key)
+    }
     private var hasPullRequest: Bool { status?.hasLink ?? false }
     private var publishing: Bool { store.publishingKeys.contains(ticket.key) }
     private var agentBusy: Bool {
@@ -309,6 +344,21 @@ struct SummarySheetView: View {
                 Text("Commits the changes above, pushes the ticket branch and opens the pull request.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                if store.lacksPullRequestText(ticket.key) {
+                    HStack(spacing: 6) {
+                        Text(missingDraftNote)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        Button("Draft with the agent") {
+                            store.draftPullRequestText(ticket)
+                            dismiss()
+                        }
+                        .buttonStyle(.link)
+                        .controlSize(.small)
+                        .disabled(agentBusy)
+                        .help("The agent writes the pull request's title and description. It changes no code.")
+                    }
+                }
             } else if listed.isEmpty {
                 Text(agentBusy ? "An agent is working on this ticket."
                                : "Nothing to publish yet: no finished changes in the worktrees.")

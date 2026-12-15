@@ -70,6 +70,23 @@ extension Store {
         await Task.detached { [weak self] in self?.scriptOutput(["pr-title", key]) ?? "" }.value
     }
 
+    /// The agent should draft the pull request's title and description, but
+    /// the ticket was implemented without them.
+    func lacksPullRequestText(_ key: String) -> Bool {
+        config.pullRequestTextByAgent
+            && (path(.pullRequestBody, key) == nil || path(.pullRequestTitle, key) == nil)
+    }
+
+    /// Has the agent draft them, changing no code.
+    func draftPullRequestText(_ ticket: Ticket) {
+        startFollowUp("pr-draft", for: ticket)
+    }
+
+    /// The description `handzoff pr` would give a new pull request.
+    func proposedPullRequestBody(_ key: String) async -> String {
+        await Task.detached { [weak self] in self?.scriptOutput(["pr-body", key]) ?? "" }.value
+    }
+
     /// Hands the failing checks of the ticket's pull requests to the agent.
     /// The agent changes the worktree only; publishing stays a click.
     func fixFailingChecks(_ ticket: Ticket) {
