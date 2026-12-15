@@ -139,19 +139,6 @@ struct PullRequestRow: View {
         return parts.joined(separator: " · ")
     }
 
-    /// The labels as one text: a dot in each label's colour, names left to
-    /// the tooltip. One view however many labels there are, so the row's
-    /// tree never changes.
-    private var labelsText: AttributedString {
-        var text = AttributedString()
-        for label in listed.labels {
-            var dot = AttributedString(text.characters.isEmpty ? "●" : " ●")
-            dot.foregroundColor = label.rgb.map { Color(red: $0.red, green: $0.green, blue: $0.blue) } ?? .secondary
-            text += dot
-        }
-        return text
-    }
-
     /// Under the pointer: the whole title, and the labels in full.
     private var titleHelp: String {
         listed.labels.isEmpty ? listed.pr.title : listed.pr.title + "\n" + listed.labelList
@@ -336,10 +323,7 @@ struct PullRequestRow: View {
                         .layoutPriority(1)
                     Spacer(minLength: 8)
                     // labels take what the line has left, and give way first
-                    Text(labelsText)
-                        .font(.caption2)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                    LabelDots(colors: listed.labels.map(\.color))
                         // the detail gives way before the dots: they are the
                         // only way to the label names
                         .layoutPriority(2)

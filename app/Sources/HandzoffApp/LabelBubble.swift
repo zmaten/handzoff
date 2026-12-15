@@ -136,9 +136,7 @@ private struct LabelBubbleView: View {
         VStack(alignment: .leading, spacing: 3) {
             ForEach(Array(labels.enumerated()), id: \.offset) { _, label in
                 HStack(spacing: 5) {
-                    Circle()
-                        .fill(label.rgb.map { Color(red: $0.red, green: $0.green, blue: $0.blue) } ?? .secondary)
-                        .frame(width: 8, height: 8)
+                    LabelDots(colors: [label.color])
                     Text(label.name)
                         .font(.caption)
                 }
@@ -156,4 +154,50 @@ private struct LabelBubbleView: View {
         )
         .fixedSize()
     }
+}
+
+/// Label dots as small lights: a flat solid core that fades out through a
+/// soft edge into a halo of its own colour, kept flat to match the rest of
+/// the panel. On a light background the halo is smaller and fainter, or it
+/// reads as a smudge. One Canvas however many labels there are, so the row's view tree never
+/// changes; it draws as many dots as fit.
+struct LabelDots: View {
+    let colors: [Color]
+    @Environment(\.colorScheme) private var scheme
+
+    static let slot: CGFloat = 12
+    private static let core: CGFloat = 3
+
+    var body: some View {
+        let light = scheme == .light
+        let halo: CGFloat = light ? 5 : 6
+        let haloOpacity = light ? 0.28 : 0.45
+        let core = Self.core
+        return Canvas { context, size in
+            let fits = min(colors.count, Int(size.width / Self.slot))
+            for (index, color) in colors.prefix(fits).enumerated() {
+                let center = CGPoint(x: (CGFloat(index) + 0.5) * Self.slot, y: size.height / 2)
+                let glow = Gradient(stops: [
+                    .init(color: color, location: 0),
+                    .init(color: color, location: core / halo * 0.7),
+                    .init(color: color.opacity(haloOpacity), location: core / halo * 1.15),
+                    .init(color: color.opacity(0), location: 1),
+                ])
+                context.fill(Path(ellipseIn: Self.square(center, halo)),
+                             with: .radialGradient(glow, center: center,
+                                                   startRadius: 0, endRadius: halo))
+            }
+        }
+        .frame(minWidth: 0, idealWidth: Self.slot * CGFloat(colors.count),
+               maxWidth: Self.slot * CGFloat(colors.count))
+        .frame(height: Self.slot)
+    }
+
+    private static func square(_ center: CGPoint, _ radius: CGFloat) -> CGRect {
+        CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+    }
+}
+
+extension PullRequestLabel {
+    var color: Color { rgb.map { Color(red: $0.red, green: $0.green, blue: $0.blue) } ?? .secondary }
 }
