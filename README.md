@@ -232,9 +232,9 @@ needs Docker or credentials. See the comments in `engine/config.env.example`.
 ## Pull requests
 
 Click a row that is ready for review: the sheet shows the agent's summary, the
-changed files and a title you can edit. **Open draft pull request** commits the
-changes, pushes the ticket branch and opens one pull request per changed
-repository. The agent drafts its title and description for reviewers while
+changed files and a title you can edit. **Draft PR** (**Open PR** with drafts
+switched off) commits the changes, pushes the ticket branch and opens one pull
+request per changed repository. The agent drafts its title and description for reviewers while
 implementing; for a ticket implemented without them, **Draft with the agent**
 writes them, and until then the ticket title and the summary are used;
 `PR_TEXT_SKILL` (Settings → Pull Requests → Writing guide) points the agent at
