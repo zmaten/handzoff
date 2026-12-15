@@ -7,8 +7,8 @@
 #
 # It builds the app and puts `handzoff`, `hz` and `handzoff-setup` on the PATH.
 # Homebrew may not write into a home directory, so `handzoff-setup` (install.sh
-# with the app already built) does that part: config, the app in ~/Applications,
-# the login item.
+# with the app already built) does that part: config and the app in
+# ~/Applications, which opens itself at login.
 #
 # There is no `url` yet: the first tag that carries this file gets one, with
 # the `sha256` of its source archive, and `--HEAD` then drops out of the

@@ -74,8 +74,8 @@ The installer:
 - on a first install, asks you to connect OpenCode to a model provider
   (`opencode auth login`, see [Connect a model](#connect-a-model));
 - links `handzoff` and its short alias `hz` into `~/.local/bin`;
-- builds `Handzoff.app` into `~/Applications`, adds it to your login items and
-  starts it;
+- builds `Handzoff.app` into `~/Applications` and starts it (it opens at
+  login from then on; right-click the menu bar icon to switch that off);
 - creates `~/.config/handzoff/credentials.env` and `config.env` for you to
   fill in.
 
@@ -176,6 +176,11 @@ The menu bar icon shows how things stand without opening the panel:
 <p align="center">
   <img src="docs/screenshots/menubar.png" alt="The menu bar hands in four states: white or black when quiet, blue while agents run, glowing purple when something needs you, red when a run failed">
 </p>
+
+Right-click (or ⌃-click) the icon for the app menu: how many agents run, pause
+or resume them all, refresh now, open your tickets in Jira, your pull requests
+on GitHub or the state folder, Settings, Open at Login, About, Check for
+Updates, and Quit. Agents keep running after Handzoff quits.
 
 ## Working a ticket
 
@@ -480,7 +485,8 @@ Paths must not contain spaces.
 data. With Homebrew: `brew upgrade --fetch-HEAD handzoff`, then
 `handzoff-setup`.
 
-**Uninstall:** quit the app, remove it from your login items, then delete
+**Uninstall:** right-click the menu bar icon, untick **Open at Login** and
+choose **Quit Handzoff**, then delete
 `~/Applications/Handzoff.app` and the `handzoff` and `hz` links in
 `~/.local/bin` (with Homebrew, also `brew uninstall handzoff`). To drop your
 data too, delete `~/.config/handzoff`, `~/.local/share/handzoff`,

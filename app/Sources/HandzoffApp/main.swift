@@ -59,6 +59,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             print(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") ?? "dev")
             exit(0)
         }
+        // the right-click menu as text: title, [x] ticked, (off) disabled
+        if CommandLine.arguments.contains("--status-menu") {
+            store.refreshLocal()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+                guard let self else { return }
+                for item in self.makeStatusMenu().items {
+                    print(item.isSeparatorItem ? "—" : (item.state == .on ? "[x] " : "")
+                          + item.title + (item.isEnabled ? "" : " (off)"))
+                }
+                exit(0)
+            }
+            return
+        }
         if CommandLine.arguments.contains("--config-check") {
             let c = store.config
             print("site=\(c.site) email=\(c.email) token=\(c.token.isEmpty ? "MISSING" : "set")")
@@ -103,8 +116,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         store.startTimers()
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.action = #selector(togglePanel)
+        item.button?.action = #selector(statusItemClicked)
         item.button?.target = self
+        item.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         statusItem = item
         updateButton()
 
@@ -166,6 +180,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
+        LoginItem.adoptOnFirstLaunch()
         if autotest { startAutotest() }
         if demo { startDemo(calm: demoMode == "calm") }
     }
@@ -436,7 +451,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         SettingsWindow.shared.show(store: store)
     }
 
-    @objc private func togglePanel() {
+    /// Left click toggles the panel; right click and ⌃-click open the menu
+    /// (`StatusMenu.swift`).
+    @objc private func statusItemClicked() {
+        if statusClickWantsMenu { showStatusMenu() } else { togglePanel() }
+    }
+
+    func togglePanel() {
         if let panel, panel.isVisible {
             hidePanel()
             return
@@ -550,7 +571,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// `restoreFocus`: the panel was closed from the keyboard, so the app
     /// that had the keyboard before gets it back. A click elsewhere already
     /// activates whatever was clicked.
-    private func hidePanel(restoreFocus: Bool = false) {
+    func hidePanel(restoreFocus: Bool = false) {
         panel?.orderOut(nil)
         LabelBubble.shared.hideAll()
         if let monitor = clickMonitor { NSEvent.removeMonitor(monitor) }
