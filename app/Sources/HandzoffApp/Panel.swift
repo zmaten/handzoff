@@ -481,7 +481,7 @@ struct PanelView: View {
         case .inbox:
             return ticketStops(store.sortedByUrgency(inboxMatches(query)), "inbox")
         case .archive:
-            return ticketStops(store.sortedByUrgency(archiveMatches(query)), "archive")
+            return ticketStops(store.sortedBySettled(archiveMatches(query)), "archive")
         case .prs:
             let list = store.pullRequestList
             func rows(_ section: String, _ rows: [ListedPullRequest],
@@ -847,7 +847,7 @@ struct PanelView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(6)
         } else {
-            let sorted = store.sortedByUrgency(tickets)
+            let sorted = store.sortedBySettled(tickets)
             sectionHeader("Archive", tickets: sorted, showCount: false, showStates: false)
             sectionRows(sorted, grouped: false, sectionKey: "archive")
         }
@@ -995,7 +995,7 @@ struct PanelView: View {
             onApprove: { runPullRequest(listed, .approve) },
             focus: slot(id).map { slots.indices.contains($0 - 1) ? slots[$0 - 1] : .row }
         )
-        .id(id)
+        .scrollStop(id)
     }
 
     /// Finds a ticket in the panel: searches for its key and switches to the
@@ -1064,7 +1064,7 @@ struct PanelView: View {
                     onAdd: { store.addTicket(ticket) },
                     selected: slot(Self.stopID("search", ticket.key)) != nil
                 )
-                .id(Self.stopID("search", ticket.key))
+                .scrollStop(Self.stopID("search", ticket.key))
             }
         }
     }
@@ -1141,7 +1141,7 @@ struct PanelView: View {
                 groupCaption(group.title, count: group.count, fold: group.fold,
                              selected: slot(Self.foldID(sectionKey, group.title)) != nil,
                              toggle: { toggleQueued(sectionKey) })
-                    .id(Self.foldID(sectionKey, group.title))
+                    .scrollStop(Self.foldID(sectionKey, group.title))
                 ForEach(group.shown) { row($0, usualStatus: usual, section: sectionKey) }
             }
         }
@@ -1322,7 +1322,7 @@ struct PanelView: View {
 
     private func row(_ ticket: Ticket, usualStatus: String? = nil, section: String) -> some View {
         ticketRow(ticket, usualStatus: usualStatus, section: section)
-            .id(Self.stopID(section, ticket.key))
+            .scrollStop(Self.stopID(section, ticket.key))
     }
 
     private func ticketRow(_ ticket: Ticket, usualStatus: String? = nil, section: String) -> TicketRow {
@@ -1349,7 +1349,7 @@ struct PanelView: View {
                 let state = store.state(for: ticket)
                 if state == .needsInput {
                     questionTicket = ticket
-                } else if state == .needsReview || state == .inReview
+                } else if state == .needsReview || state == .tested || state == .inReview
                             || state == .prFeedback || state == .prFailing {
                     summaryTicket = ticket
                 } else if store.state(for: ticket) == .failed {
@@ -1590,16 +1590,28 @@ struct TicketRow: View {
             // next, the three segments (bottom to top: analyse, implement,
             // test) say which phases are done. Full = done, half = running or
             // stopped there, grey = not reached.
-            VStack(spacing: 2) {
-                ForEach([2, 1, 0], id: \.self) { phase in
-                    Capsule()
-                        .fill(segmentColor(phase))
-                        .frame(width: 3, height: 8)
+            // Once a pull request carries the work the phases are all done:
+            // one full bar in the pull request's tone takes their place, as on
+            // the PRs tab, solid when it needs the user. Both stay in the
+            // tree and swap by opacity (insertion crashed AttributeGraph).
+            ZStack {
+                VStack(spacing: 2) {
+                    ForEach([2, 1, 0], id: \.self) { phase in
+                        Capsule()
+                            .fill(segmentColor(phase))
+                            .frame(width: 3, height: 8)
+                    }
                 }
+                .opacity(pullRequestStage ? 0 : 1)
+                Capsule()
+                    .fill(state.color)
+                    .frame(width: 3, height: 28)
+                    .opacity(pullRequestStage ? (state.needsYou ? 1 : 0.35) : 0)
             }
             .frame(width: 3, height: 28)
             .opacity(settled ? 0 : 1)
-            .help("Analyse · implement · test — full = done, half = in progress")
+            .help(pullRequestStage ? (pullRequest?.summary ?? state.label)
+                  : "Analyse · implement · test — full = done, half = in progress")
 
             // on hover the state icon becomes the row's next action: pause a
             // running agent, resume a paused one, or start implementing a
@@ -1888,20 +1900,21 @@ struct TicketRow: View {
     /// right-click menu and the row's "…" button.
     private var moreMenuEntries: [RowMenuEntry] {
         var entries: [RowMenuEntry] = [
-            .submenu("Open", [
-                .action("Analysis", enabled: hasAnalysis, onOpenAnalysis),
-                .action("Implementation summary", enabled: hasSummary, onOpenSummary),
-                .action("Test report", enabled: hasTestReport, onOpenTestReport),
-                .action("Agent log", onOpenLog),
+            .submenu("Open", symbol: "arrow.up.forward.app", [
+                .action("Analysis", symbol: "doc.text.magnifyingglass", enabled: hasAnalysis, onOpenAnalysis),
+                .action("Implementation summary", symbol: "doc.text", enabled: hasSummary, onOpenSummary),
+                .action("Test report", symbol: "testtube.2", enabled: hasTestReport, onOpenTestReport),
+                .action("Agent log", symbol: "list.bullet.rectangle", onOpenLog),
                 .divider,
-                .action("Worktree in VS Code", enabled: hasWorktree, onOpenWorktree),
-                .action("Worktree in Finder", enabled: hasWorktree, onRevealWorktree),
-                .action("Worktree in OpenCode", enabled: hasWorktree, onOpenInOpenCode),
-                .action("Worktree in T3 Code", enabled: hasWorktree, onOpenInT3),
+                .action("Worktree in VS Code", symbol: "chevron.left.forwardslash.chevron.right",
+                        enabled: hasWorktree, onOpenWorktree),
+                .action("Worktree in Finder", symbol: "folder", enabled: hasWorktree, onRevealWorktree),
+                .action("Worktree in OpenCode", symbol: "terminal", enabled: hasWorktree, onOpenInOpenCode),
+                .action("Worktree in T3 Code", symbol: "macwindow", enabled: hasWorktree, onOpenInT3),
             ]),
-            .submenu("Session", enabled: hasSession, [
-                .action("Continue session", onContinueSession),
-                .action("View transcript", onViewTranscript),
+            .submenu("Session", symbol: "bubble.left.and.bubble.right", enabled: hasSession, [
+                .action("Continue session", symbol: "play", onContinueSession),
+                .action("View transcript", symbol: "text.alignleft", onViewTranscript),
             ]),
             .action("Open in Jira", symbol: "arrow.up.right.square", onJira),
             .action(pullRequestMenuTitle, symbol: "arrow.triangle.pull", enabled: showsPullRequest, onOpenPullRequest),
@@ -1914,24 +1927,29 @@ struct TicketRow: View {
             if snoozed {
                 entries.append(.action("Unsnooze", symbol: "bell", onUnsnooze))
             } else {
-                entries.append(.submenu("Snooze", [
-                    .action("1 hour") { onSnooze(1) },
-                    .action("Until tomorrow") { onSnooze(24) },
-                    .action("One week") { onSnooze(168) },
+                entries.append(.submenu("Snooze", symbol: "moon.zzz", [
+                    .action("1 hour", symbol: "clock") { onSnooze(1) },
+                    .action("Until tomorrow", symbol: "sunrise") { onSnooze(24) },
+                    .action("One week", symbol: "calendar") { onSnooze(168) },
                 ]))
             }
         }
         let confirmDelete = $pendingDelete
         entries += [
             .divider,
-            .submenu("Maintenance", [
-                .action("Re-fetch ticket context", onRefetch),
+            .submenu("Maintenance", symbol: "gearshape", [
+                .action("Re-fetch ticket context", symbol: "arrow.down.circle", onRefetch),
                 .divider,
-                .action("Delete worktrees…", destructive: true) { confirmDelete.wrappedValue = true },
-                .action("Delete row…", destructive: true) { confirmDelete.wrappedValue = false },
+                .action("Delete worktrees…", symbol: "trash", destructive: true) { confirmDelete.wrappedValue = true },
+                .action("Delete row…", symbol: "xmark.bin", destructive: true) { confirmDelete.wrappedValue = false },
             ]),
         ]
         return entries
+    }
+
+    /// The pull request is where the ticket stands: no local work it lacks.
+    private var pullRequestStage: Bool {
+        state == .inReview || state == .prFeedback || state == .prFailing
     }
 
     private func segmentColor(_ phase: Int) -> Color {
@@ -2004,17 +2022,26 @@ struct TicketRow: View {
             return pullRequest?.isOpen == true
                 ? "Changes ready — click to review and push them"
                 : "Ready for review — click to open the summary"
+        case .tested:
+            return pullRequest?.isOpen == true
+                ? "Tests passed — click to review and push the changes"
+                : "Tests passed — click to review and open a pull request"
         case .inReview, .prFeedback, .prFailing:
             return "\(pullRequest?.summary ?? "Pull request open") — click for details"
         default: return " "
         }
     }
 
+    /// Two lines mean not started or archived; every state in the pipeline
+    /// has a line, so a row does not shrink and grow as it moves along.
     private var hasDetail: Bool {
         if working { return !(logTail ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
-        return failed || pausedState || needsInput || publishing || state == .analyzed
-            || state == .needsReview || state == .inconclusive
-            || state == .inReview || state == .prFeedback || state == .prFailing
+        if publishing || failed { return true }
+        if settled { return false }
+        switch state {
+        case .new, .idle, .settled: return false
+        default: return true
+        }
     }
 
     /// Failures speak in their tone; otherwise the line is the grey of the
@@ -2165,7 +2192,7 @@ struct RowActionStyle: ButtonStyle {
 /// button (a native menu built per click) show the same items.
 indirect enum RowMenuEntry {
     case item(title: String, symbol: String?, enabled: Bool, destructive: Bool, run: () -> Void)
-    case submenu(title: String, enabled: Bool, children: [RowMenuEntry])
+    case submenu(title: String, symbol: String?, enabled: Bool, children: [RowMenuEntry])
     case divider
 
     static func action(_ title: String, symbol: String? = nil, enabled: Bool = true,
@@ -2173,8 +2200,9 @@ indirect enum RowMenuEntry {
         .item(title: title, symbol: symbol, enabled: enabled, destructive: destructive, run: run)
     }
 
-    static func submenu(_ title: String, enabled: Bool = true, _ children: [RowMenuEntry]) -> RowMenuEntry {
-        .submenu(title: title, enabled: enabled, children: children)
+    static func submenu(_ title: String, symbol: String? = nil, enabled: Bool = true,
+                        _ children: [RowMenuEntry]) -> RowMenuEntry {
+        .submenu(title: title, symbol: symbol, enabled: enabled, children: children)
     }
 
     /// Shows the entries as a native menu: under `anchor` when one is given
@@ -2202,16 +2230,26 @@ indirect enum RowMenuEntry {
             case let .item(title, symbol, enabled, _, run):
                 let item = ClosureMenuItem(title: title, run: run)
                 item.isEnabled = enabled
-                if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+                setSymbol(symbol, on: item)
                 menu.addItem(item)
-            case let .submenu(title, enabled, children):
+            case let .submenu(title, symbol, enabled, children):
                 let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
                 item.submenu = nsMenu(children)
+                setSymbol(symbol, on: item)
                 item.isEnabled = enabled
                 menu.addItem(item)
             }
         }
         return menu
+    }
+
+    /// From the macOS 27 SDK on, AppKit hides menu item images unless the
+    /// item asks to show them.
+    @MainActor
+    private static func setSymbol(_ symbol: String?, on item: NSMenuItem) {
+        guard let symbol else { return }
+        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        if #available(macOS 27.0, *) { item.preferredImageVisibility = .visible }
     }
 }
 
@@ -2247,12 +2285,27 @@ struct RowMenuContent: View {
             Divider()
         case let .item(title, symbol, enabled, destructive, run):
             Button(role: destructive ? .destructive : nil, action: run) {
-                if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
+                // linked against the macOS 26+ SDK, menus show a Label's
+                // title only unless asked for the icon
+                if let symbol { Label(title, systemImage: symbol).labelStyle(.titleAndIcon) } else { Text(title) }
             }
             .disabled(!enabled)
-        case let .submenu(title, enabled, children):
-            Menu(title) { RowMenuContent(entries: children) }
-                .disabled(!enabled)
+        case let .submenu(title, symbol, enabled, children):
+            Menu {
+                RowMenuContent(entries: children)
+            } label: {
+                if let symbol { Label(title, systemImage: symbol).labelStyle(.titleAndIcon) } else { Text(title) }
+            }
+            .disabled(!enabled)
         }
+    }
+}
+
+private extension View {
+    /// Names this view for the list's `scrollTo`. An explicit `.id` inside a
+    /// `ForEach` is not found by `scrollTo` (macOS 26), a `ForEach`'s own
+    /// identity is, so the view sits in a one-element `ForEach` keyed by `id`.
+    func scrollStop(_ id: String) -> some View {
+        ForEach([id], id: \.self) { _ in self }
     }
 }
