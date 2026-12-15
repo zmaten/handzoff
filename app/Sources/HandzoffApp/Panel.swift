@@ -1620,7 +1620,7 @@ struct TicketRow: View {
                 guard hovering else { return }
                 runLeadingAction()
             }) {
-                Image(systemName: hoverIcon)
+                SymbolImage(hoverIcon)
                     .font(.callout)
                     .foregroundStyle(state.color)
                     .frame(width: 18, height: 18)
@@ -1675,25 +1675,6 @@ struct TicketRow: View {
                         .frame(width: snoozed ? nil : 0)
                         .clipped()
                         .opacity(snoozed ? 1 : 0)
-                    // Pull request chip: always in the tree, collapsed without a
-                    // pull request. Its colour is the pull request's own tone,
-                    // which can differ from the row's while local work is pending.
-                    Button(action: onOpenPullRequest) {
-                        HStack(spacing: 2) {
-                            Image(systemName: "arrow.triangle.pull")
-                            Text(pullRequest?.reference ?? "")
-                                .monospacedDigit()
-                        }
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(pullRequestColor)
-                    }
-                    .buttonStyle(.plain)
-                    .padding(.leading, 5)
-                    .fixedSize()
-                    .frame(width: showsPullRequest ? nil : 0, alignment: .leading)
-                    .clipped()
-                    .opacity(showsPullRequest ? (settled ? 0.6 : 1) : 0)
-                    .help(pullRequestTooltip)
                     // NEW badge is always in the tree — hidden via opacity.
                     // Conditional insertion here crashed AttributeGraph.
                     // Neutral, not blue: blue is the running tone, and this
@@ -1709,6 +1690,16 @@ struct TicketRow: View {
                     // Archive: when it was settled sits on the key line, so a
                     // settled row needs no detail line of its own
                     Spacer(minLength: 8)
+                    // archived with merged pull requests: their number stays,
+                    // faded, beside the age (the pill is gone with the row's tone)
+                    Text(archivedReference)
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundStyle(Color.secondary.opacity(0.7))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.trailing, archivedReference.isEmpty ? 0 : 6)
+                        .opacity(archivedReference.isEmpty || hovering ? 0 : 1)
                     Text(settledAge ?? "")
                         .font(.caption2)
                         .monospacedDigit()
@@ -1753,7 +1744,7 @@ struct TicketRow: View {
                     .rowActionHover(tint: .primary, focused: focused(.test))
                     .help("Run tests")
                     .rowActionShown(showTest)
-                Button(action: onPublish) { Image(systemName: "arrow.triangle.pull") }
+                Button(action: onPublish) { SymbolImage(AppSymbol.pullRequest) }
                     .rowActionHover(tint: .primary, focused: focused(.publish))
                     .help(publishTitle)
                     .rowActionShown(showPublish)
@@ -1790,6 +1781,31 @@ struct TicketRow: View {
             // a collapsed column also gives back the stack spacing
             .padding(.leading, hovering ? 0 : -8)
 
+            // While a pull request carries the work it takes the Jira
+            // status's place (that status says little then: in review). It
+            // stays under the pointer: it is how the row reaches the pull
+            // request. Grey while local work it lacks is pending.
+            Button(action: onOpenPullRequest) {
+                HStack(spacing: 3) {
+                    SymbolImage(AppSymbol.pullRequest)
+                    Text(pullRequest?.pillReference ?? "")
+                        .monospacedDigit()
+                }
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(pullRequestPillColor)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .overlay(Capsule().stroke(pullRequestPillColor.opacity(0.55), lineWidth: 1))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .frame(width: showsPullRequestPill ? nil : 0, alignment: .trailing)
+            .clipped()
+            .opacity(showsPullRequestPill ? 1 : 0)
+            .padding(.leading, showsPullRequestPill ? 0 : -8)
+            .help(pullRequestTooltip)
+
             if !ticket.status.isEmpty {
                 Text(ticket.status)
                     .font(.caption2)
@@ -1800,10 +1816,10 @@ struct TicketRow: View {
                     .fixedSize()
                     // steps aside on hover, so every row's actions end at
                     // the same edge
-                    .frame(width: quietStatus || hovering ? 0 : nil, alignment: .trailing)
+                    .frame(width: statusHidden ? 0 : nil, alignment: .trailing)
                     .clipped()
-                    .opacity(quietStatus || hovering ? 0 : (settled ? 0.55 : 1))
-                    .padding(.leading, quietStatus || hovering ? -8 : 0)
+                    .opacity(statusHidden ? 0 : (settled ? 0.55 : 1))
+                    .padding(.leading, statusHidden ? -8 : 0)
             }
         }
         .padding(.horizontal, 8)
@@ -1885,7 +1901,7 @@ struct TicketRow: View {
         }
         entries.append(.action("Prompt…", symbol: "text.bubble", onPrompt))
         if showPublish {
-            entries.append(.action(publishTitle + "…", symbol: "arrow.triangle.pull", onPublish))
+            entries.append(.action(publishTitle + "…", symbol: AppSymbol.pullRequest, onPublish))
         }
         if !working, pullRequest?.hasFailingChecks == true {
             entries.append(.action("Fix failing checks", symbol: "wrench.and.screwdriver", onFixChecks))
@@ -1917,7 +1933,7 @@ struct TicketRow: View {
                 .action("View transcript", symbol: "text.alignleft", onViewTranscript),
             ]),
             .action("Open in Jira", symbol: "arrow.up.right.square", onJira),
-            .action(pullRequestMenuTitle, symbol: "arrow.triangle.pull", enabled: showsPullRequest, onOpenPullRequest),
+            .action(pullRequestMenuTitle, symbol: AppSymbol.pullRequest, enabled: showsPullRequest, onOpenPullRequest),
             .action("Copy analysis for Jira", symbol: "doc.on.doc", enabled: hasAnalysis, onCopyForJira),
             .divider,
             .action(settled ? "Unsettle" : "Settle",
@@ -1986,6 +2002,15 @@ struct TicketRow: View {
         let count = pullRequest.isOpen ? pullRequest.open.count : pullRequest.merged.count
         return (count > 1 ? "Open pull requests " : "Open pull request ") + pullRequest.reference
     }
+    /// The pull request pill stands where the Jira status would.
+    private var showsPullRequestPill: Bool { showsPullRequest && !settled && pullRequest?.isOpen == true }
+    private var statusHidden: Bool { quietStatus || hovering || showsPullRequestPill }
+    private var pullRequestPillColor: Color { pullRequestStage ? pullRequestColor : .secondary }
+    /// "#215" beside an archived row's age, for merged pull requests.
+    private var archivedReference: String {
+        guard settled, let pullRequest, showsPullRequest else { return "" }
+        return pullRequest.pillReference
+    }
     private var pullRequestColor: Color {
         guard let pullRequest, pullRequest.isOpen else { return .secondary }
         return (pullRequest.ticketState ?? .inReview).color
@@ -2008,7 +2033,11 @@ struct TicketRow: View {
     /// Every state line reads "<State> — <what a click does>".
     private var detailText: String {
         if failed { return failureText }
-        if working { return logTail ?? " " }
+        if working {
+            // until the agent writes its first line the row still says it runs
+            let tail = (logTail ?? "").trimmingCharacters(in: .whitespaces)
+            return tail.isEmpty ? "Starting…" : tail
+        }
         if publishing { return "Publishing — committing, pushing, opening the pull request" }
         switch state {
         case .needsInput:
@@ -2027,7 +2056,7 @@ struct TicketRow: View {
                 ? "Tests passed — click to review and push the changes"
                 : "Tests passed — click to review and open a pull request"
         case .inReview, .prFeedback, .prFailing:
-            return "\(pullRequest?.summary ?? "Pull request open") — click for details"
+            return "\(pullRequest?.rowLine ?? "Pull request open") — click for details"
         default: return " "
         }
     }
@@ -2035,7 +2064,6 @@ struct TicketRow: View {
     /// Two lines mean not started or archived; every state in the pipeline
     /// has a line, so a row does not shrink and grow as it moves along.
     private var hasDetail: Bool {
-        if working { return !(logTail ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
         if publishing || failed { return true }
         if settled { return false }
         switch state {
@@ -2253,7 +2281,7 @@ extension NSMenuItem {
     @MainActor
     func setSymbol(_ symbol: String?) {
         guard let symbol else { return }
-        image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        image = AppSymbol.nsImage(symbol)
         if #available(macOS 27.0, *) { preferredImageVisibility = .visible }
     }
 }
@@ -2292,14 +2320,14 @@ struct RowMenuContent: View {
             Button(role: destructive ? .destructive : nil, action: run) {
                 // linked against the macOS 26+ SDK, menus show a Label's
                 // title only unless asked for the icon
-                if let symbol { Label(title, systemImage: symbol).labelStyle(.titleAndIcon) } else { Text(title) }
+                if let symbol { Label { Text(title) } icon: { AppSymbol.menuImage(symbol) }.labelStyle(.titleAndIcon) } else { Text(title) }
             }
             .disabled(!enabled)
         case let .submenu(title, symbol, enabled, children):
             Menu {
                 RowMenuContent(entries: children)
             } label: {
-                if let symbol { Label(title, systemImage: symbol).labelStyle(.titleAndIcon) } else { Text(title) }
+                if let symbol { Label { Text(title) } icon: { AppSymbol.menuImage(symbol) }.labelStyle(.titleAndIcon) } else { Text(title) }
             }
             .disabled(!enabled)
         }

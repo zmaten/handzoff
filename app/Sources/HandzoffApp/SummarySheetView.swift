@@ -247,7 +247,7 @@ struct SummarySheetView: View {
             let listed = (status?.open ?? []) + (status?.merged ?? [])
             ForEach(listed) { pr in
                 HStack(spacing: 6) {
-                    Image(systemName: "arrow.triangle.pull")
+                    SymbolImage(AppSymbol.pullRequest)
                         .font(.caption)
                         .foregroundStyle(tint(pr))
                     Text(pr.statusLine)

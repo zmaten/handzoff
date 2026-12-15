@@ -146,7 +146,7 @@ extension AppDelegate {
         menu.addItem(.separator())
         let jira = add(to: menu, "Open Tickets in Jira", #selector(menuOpenJira), symbol: "ticket")
         jira.isEnabled = !demo && store.jiraSearchURL != nil
-        add(to: menu, "Open Pull Requests on GitHub", #selector(menuOpenGitHub), symbol: "arrow.triangle.pull")
+        add(to: menu, "Open Pull Requests on GitHub", #selector(menuOpenGitHub), symbol: AppSymbol.pullRequest)
             .isEnabled = !demo
         add(to: menu, "Open State Folder", #selector(menuOpenState), symbol: "folder").isEnabled = !demo
 

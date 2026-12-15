@@ -94,7 +94,7 @@ extension TicketState {
         case .new: return "sparkles"
         case .analyzed: return "doc.text.fill"
         case .idle: return "circle.dotted"
-        case .inReview: return "arrow.triangle.pull"
+        case .inReview: return AppSymbol.pullRequest
         case .prFeedback: return "text.bubble.fill"
         case .prFailing: return "xmark.octagon.fill"
         }

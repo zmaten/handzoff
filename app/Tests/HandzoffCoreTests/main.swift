@@ -990,6 +990,13 @@ func testPullRequests() {
     checkEqual(two.need, .failingChecks, "one failing pull request blocks the ticket")
     checkEqual(two.reference, "#7, #12", "references sorted by repository")
     checkEqual(two.summary, "Checks failing on #7", "the line names the failing pull request only")
+    checkEqual(two.rowLine, "Checks failing on #7", "with several pull requests the row line still names one")
+    checkEqual(two.pillReference, "#7 +1", "the pill names the first and counts the rest")
+    let one = status(pr(checks: .pass, review: .approved))
+    checkEqual(one.rowLine, "Approved, ready to merge", "one pull request: the pill names it, the line does not")
+    checkEqual(one.summary, "Approved #1, ready to merge", "notifications still name it")
+    checkEqual(one.pillReference, "#1", "one pull request on the pill")
+    checkEqual(status(pr(threads: 2)).rowLine, "2 unresolved comments", "comments without the number")
     checkEqual(two.ticketState, .prFailing, "blocked row")
     check(two.hasFailingChecks && !two.hasFeedback, "failing checks are not review feedback")
 
