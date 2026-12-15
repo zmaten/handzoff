@@ -67,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                 guard let self else { return }
                 for item in self.makeStatusMenu().items {
-                    print(item.isSeparatorItem ? "—" : (item.state == .on ? "[x] " : "")
+                    print(item.isSeparatorItem ? "—" : (item.state == .on || item.representedObject as? Bool == true ? "[x] " : "")
                           + item.title + (item.isEnabled ? "" : " (off)"))
                 }
                 exit(0)

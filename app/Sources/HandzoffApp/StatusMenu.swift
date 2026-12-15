@@ -98,6 +98,9 @@ extension AppDelegate {
     func makeStatusMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        // one ticked item would add a checkmark column, an empty gap left of
+        // every icon; Open at Login shows its state in its icon instead
+        menu.showsStateColumn = false
         let demo = Store.liveDemo
 
         let open = add(to: menu, "Open Handzoff", #selector(menuOpenPanel), symbol: "macwindow")
@@ -134,8 +137,12 @@ extension AppDelegate {
 
         menu.addItem(.separator())
         add(to: menu, "Settings…", #selector(openSettings), key: ",", symbol: "gearshape").isEnabled = !demo
-        let login = add(to: menu, "Open at Login", #selector(menuToggleLogin))
-        login.state = LoginItem.isEnabled ? .on : .off
+        let loginOn = LoginItem.isEnabled
+        let login = add(to: menu, "Open at Login", #selector(menuToggleLogin),
+                        symbol: loginOn ? "checkmark.circle.fill" : "circle")
+        // no `state`: AppKit would still draw its checkmark beside the icon
+        login.representedObject = loginOn
+        login.setAccessibilityValue(loginOn ? "on" : "off")
         login.isEnabled = LoginItem.applies && !demo
         add(to: menu, "About Handzoff", #selector(menuAbout), symbol: "info.circle")
         add(to: menu, "Check for Updates…", #selector(menuCheckForUpdates), symbol: "arrow.down.circle")
