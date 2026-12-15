@@ -1609,7 +1609,7 @@ struct TicketRow: View {
                 guard hovering else { return }
                 runLeadingAction()
             }) {
-                Image(systemName: hoverIcon)
+                SymbolImage(hoverIcon)
                     .font(.callout)
                     .foregroundStyle(state.color)
                     .frame(width: 18, height: 18)
@@ -1733,7 +1733,7 @@ struct TicketRow: View {
                     .rowActionHover(tint: .primary, focused: focused(.test))
                     .help("Run tests")
                     .rowActionShown(showTest)
-                Button(action: onPublish) { Image(systemName: "arrow.triangle.pull") }
+                Button(action: onPublish) { SymbolImage(AppSymbol.pullRequest) }
                     .rowActionHover(tint: .primary, focused: focused(.publish))
                     .help(publishTitle)
                     .rowActionShown(showPublish)
@@ -1776,7 +1776,7 @@ struct TicketRow: View {
             // request. Grey while local work it lacks is pending.
             Button(action: onOpenPullRequest) {
                 HStack(spacing: 3) {
-                    Image(systemName: "arrow.triangle.pull")
+                    SymbolImage(AppSymbol.pullRequest)
                     Text(pullRequest?.pillReference ?? "")
                         .monospacedDigit()
                 }
@@ -1890,7 +1890,7 @@ struct TicketRow: View {
         }
         entries.append(.action("Prompt…", symbol: "text.bubble", onPrompt))
         if showPublish {
-            entries.append(.action(publishTitle + "…", symbol: "arrow.triangle.pull", onPublish))
+            entries.append(.action(publishTitle + "…", symbol: AppSymbol.pullRequest, onPublish))
         }
         if !working, pullRequest?.hasFailingChecks == true {
             entries.append(.action("Fix failing checks", symbol: "wrench.and.screwdriver", onFixChecks))
@@ -1922,7 +1922,7 @@ struct TicketRow: View {
                 .action("View transcript", symbol: "text.alignleft", onViewTranscript),
             ]),
             .action("Open in Jira", symbol: "arrow.up.right.square", onJira),
-            .action(pullRequestMenuTitle, symbol: "arrow.triangle.pull", enabled: showsPullRequest, onOpenPullRequest),
+            .action(pullRequestMenuTitle, symbol: AppSymbol.pullRequest, enabled: showsPullRequest, onOpenPullRequest),
             .action("Copy analysis for Jira", symbol: "doc.on.doc", enabled: hasAnalysis, onCopyForJira),
             .divider,
             .action(settled ? "Unsettle" : "Settle",
@@ -2265,7 +2265,7 @@ indirect enum RowMenuEntry {
     @MainActor
     private static func setSymbol(_ symbol: String?, on item: NSMenuItem) {
         guard let symbol else { return }
-        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        item.image = AppSymbol.nsImage(symbol)
         if #available(macOS 27.0, *) { item.preferredImageVisibility = .visible }
     }
 }
@@ -2304,14 +2304,14 @@ struct RowMenuContent: View {
             Button(role: destructive ? .destructive : nil, action: run) {
                 // linked against the macOS 26+ SDK, menus show a Label's
                 // title only unless asked for the icon
-                if let symbol { Label(title, systemImage: symbol).labelStyle(.titleAndIcon) } else { Text(title) }
+                if let symbol { Label { Text(title) } icon: { AppSymbol.menuImage(symbol) }.labelStyle(.titleAndIcon) } else { Text(title) }
             }
             .disabled(!enabled)
         case let .submenu(title, symbol, enabled, children):
             Menu {
                 RowMenuContent(entries: children)
             } label: {
-                if let symbol { Label(title, systemImage: symbol).labelStyle(.titleAndIcon) } else { Text(title) }
+                if let symbol { Label { Text(title) } icon: { AppSymbol.menuImage(symbol) }.labelStyle(.titleAndIcon) } else { Text(title) }
             }
             .disabled(!enabled)
         }

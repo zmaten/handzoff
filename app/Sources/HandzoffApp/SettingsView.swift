@@ -41,7 +41,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .repositories: "folder.fill"
         case .agents: "sparkles"
         case .testing: "checkmark.seal.fill"
-        case .pullRequests: "arrow.triangle.pull"
+        case .pullRequests: AppSymbol.pullRequest
         }
     }
 
@@ -317,7 +317,7 @@ private struct SidebarRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: pane.symbol)
+            SymbolImage(pane.symbol)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.white)
                 .frame(width: 22, height: 22)

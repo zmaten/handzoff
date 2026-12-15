@@ -26,7 +26,7 @@ extension ListedState {
         case .changesRequested, .comments: return "text.bubble.fill"
         case .readyToMerge: return "checkmark.seal.fill"
         case .checksRunning: return "clock"
-        case .waitingForReview, .answered: return "arrow.triangle.pull"
+        case .waitingForReview, .answered: return AppSymbol.pullRequest
         case .draft: return "circle.dotted"
         case .draftReview: return "square.and.pencil"
         case .reviewAgain: return "arrow.triangle.2.circlepath"
@@ -209,7 +209,7 @@ struct PullRequestRow: View {
                 .fill(state.color)
                 .frame(width: 3, height: 28)
                 .opacity(state.needsYou ? 1 : 0.35)
-            Image(systemName: state.symbol)
+            SymbolImage(state.symbol)
                 .font(.callout)
                 .foregroundStyle(state.color)
                 .frame(width: 18, height: 18)
@@ -370,7 +370,7 @@ struct PullRequestRow: View {
         .onTapGesture { onOpen() }
         .contextMenu {
             RowMenuContent(entries: [
-                .action("Open pull request", symbol: "arrow.triangle.pull", onOpen),
+                .action("Open pull request", symbol: AppSymbol.pullRequest, onOpen),
                 .action("Copy link", symbol: "link", onCopyLink),
                 .action("Show ticket \(ticket ?? "")", symbol: "ticket", enabled: ticket != nil, onTicket),
                 .divider,
