@@ -2,7 +2,8 @@ import SwiftUI
 import HandzoffCore
 
 /// Minimal native Markdown renderer: headings, bullets, code fences, tables
-/// (monospaced) and inline formatting via AttributedString(markdown:).
+/// (a grid; monospaced text when the lines are not a table) and inline
+/// formatting via AttributedString(markdown:).
 struct MarkdownText: View {
     let source: String
 
@@ -103,8 +104,12 @@ struct MarkdownText: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(RoundedRectangle(cornerRadius: 4).fill(Color.secondary.opacity(0.12)))
         case .table:
-            Text(block.text)
-                .font(.system(size: 9, design: .monospaced))
+            if let table = MarkdownTable.parse(block.text.components(separatedBy: "\n")) {
+                tableView(table)
+            } else {
+                Text(block.text)
+                    .font(.system(size: 9, design: .monospaced))
+            }
         case .bullet:
             HStack(alignment: .top, spacing: 6) {
                 Text("•").foregroundStyle(.secondary)
@@ -113,6 +118,40 @@ struct MarkdownText: View {
         case .paragraph:
             Text(inline(block.text))
         }
+    }
+
+    /// Header in bold over a rule, a faint rule between rows; cells wrap and
+    /// keep their inline Markdown.
+    private func tableView(_ table: MarkdownTable) -> some View {
+        Grid(alignment: .topLeading, horizontalSpacing: 12, verticalSpacing: 5) {
+            GridRow {
+                ForEach(0..<table.columns, id: \.self) { column in
+                    tableCell(table.header[column], table.alignments[column])
+                        .fontWeight(.semibold)
+                }
+            }
+            Divider()
+            ForEach(Array(table.rows.enumerated()), id: \.offset) { index, row in
+                GridRow {
+                    ForEach(0..<table.columns, id: \.self) { column in
+                        tableCell(row[column], table.alignments[column])
+                    }
+                }
+                if index < table.rows.count - 1 {
+                    Divider().opacity(0.5)
+                }
+            }
+        }
+        .font(.callout)
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.08)))
+    }
+
+    private func tableCell(_ text: String, _ alignment: MarkdownTable.Alignment) -> some View {
+        Text(inline(text))
+            .multilineTextAlignment(alignment == .center ? .center : alignment == .trailing ? .trailing : .leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .gridColumnAlignment(alignment == .center ? .center : alignment == .trailing ? .trailing : .leading)
     }
 
     private func inline(_ s: String) -> AttributedString {
