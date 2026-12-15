@@ -2232,13 +2232,18 @@ indirect enum RowMenuEntry {
         return menu
     }
 
+    @MainActor
+    private static func setSymbol(_ symbol: String?, on item: NSMenuItem) { item.setSymbol(symbol) }
+}
+
+extension NSMenuItem {
     /// From the macOS 27 SDK on, AppKit hides menu item images unless the
     /// item asks to show them.
     @MainActor
-    private static func setSymbol(_ symbol: String?, on item: NSMenuItem) {
+    func setSymbol(_ symbol: String?) {
         guard let symbol else { return }
-        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        if #available(macOS 27.0, *) { item.preferredImageVisibility = .visible }
+        image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        if #available(macOS 27.0, *) { preferredImageVisibility = .visible }
     }
 }
 

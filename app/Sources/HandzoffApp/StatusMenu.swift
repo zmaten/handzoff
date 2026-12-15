@@ -84,13 +84,15 @@ extension AppDelegate {
     }
 
     func showStatusMenu() {
-        guard let item = statusItem else { return }
+        guard let button = statusItem?.button else { return }
         hidePanel()
-        // assigning the menu for the one click keeps the icon highlighted
-        // while it is open, then the left click toggles the panel again
-        item.menu = makeStatusMenu()
-        item.button?.performClick(nil)
-        item.menu = nil
+        // popped up under the icon rather than assigned to the item: it opens
+        // the same from a click and from handzoff://menu, and the item keeps
+        // no menu, so a left click still toggles the panel
+        button.highlight(true)
+        let below = button.isFlipped ? button.bounds.maxY + 5 : button.bounds.minY - 5
+        makeStatusMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: below), in: button)
+        button.highlight(false)
     }
 
     func makeStatusMenu() -> NSMenu {
@@ -98,7 +100,7 @@ extension AppDelegate {
         menu.autoenablesItems = false
         let demo = Store.liveDemo
 
-        let open = add(to: menu, "Open Handzoff", #selector(menuOpenPanel), symbol: "rectangle.stack")
+        let open = add(to: menu, "Open Handzoff", #selector(menuOpenPanel), symbol: "macwindow")
         let shortcut = GlobalShortcut.stored(UserDefaults.standard.string(forKey: GlobalShortcut.key))
         if let flags = shortcut.modifierFlags {
             open.keyEquivalent = "h"
@@ -111,7 +113,7 @@ extension AppDelegate {
         let running = store.runningAgentKeys.subtracting(store.pausedAgentKeys)
         let paused = store.pausedAgentKeys
         info(in: menu, StatusMenuText.agents(running: running.count, paused: paused.count),
-             symbol: running.isEmpty ? "circle" : "circle.fill")
+             symbol: running.isEmpty ? "moon.zzz" : "bolt.fill")
         if store.isOffline { info(in: menu, "Offline — showing cached tickets", symbol: "wifi.slash") }
         if let date = store.lastRefresh {
             info(in: menu, "Last refresh \(date.formatted(date: .omitted, time: .shortened))", symbol: "clock")
@@ -124,7 +126,7 @@ extension AppDelegate {
         }
 
         menu.addItem(.separator())
-        let jira = add(to: menu, "Open Tickets in Jira", #selector(menuOpenJira), symbol: "list.bullet.rectangle")
+        let jira = add(to: menu, "Open Tickets in Jira", #selector(menuOpenJira), symbol: "ticket")
         jira.isEnabled = !demo && store.jiraSearchURL != nil
         add(to: menu, "Open Pull Requests on GitHub", #selector(menuOpenGitHub), symbol: "arrow.triangle.pull")
             .isEnabled = !demo
@@ -132,7 +134,7 @@ extension AppDelegate {
 
         menu.addItem(.separator())
         add(to: menu, "Settings…", #selector(openSettings), key: ",", symbol: "gearshape").isEnabled = !demo
-        let login = add(to: menu, "Open at Login", #selector(menuToggleLogin), symbol: "power")
+        let login = add(to: menu, "Open at Login", #selector(menuToggleLogin))
         login.state = LoginItem.isEnabled ? .on : .off
         login.isEnabled = LoginItem.applies && !demo
         add(to: menu, "About Handzoff", #selector(menuAbout), symbol: "info.circle")
@@ -140,7 +142,7 @@ extension AppDelegate {
             .isEnabled = !demo
 
         menu.addItem(.separator())
-        let quit = add(to: menu, "Quit Handzoff", #selector(menuQuit), key: "q", symbol: "xmark.circle")
+        let quit = add(to: menu, "Quit Handzoff", #selector(menuQuit), key: "q", symbol: "power")
         quit.toolTip = running.isEmpty ? nil : "Running agents keep going after Handzoff quits."
         return menu
     }
@@ -150,7 +152,7 @@ extension AppDelegate {
                      symbol: String? = nil) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.target = self
-        if let symbol { item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+        item.setSymbol(symbol)
         menu.addItem(item)
         return item
     }
@@ -158,7 +160,7 @@ extension AppDelegate {
     private func info(in menu: NSMenu, _ title: String, symbol: String) {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.isEnabled = false
-        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        item.setSymbol(symbol)
         menu.addItem(item)
     }
 
