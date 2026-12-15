@@ -51,13 +51,9 @@ cp -R "$APP_SRC" "$DEST/$APP_NAME"
 xattr -dr com.apple.quarantine "$DEST/$APP_NAME" 2>/dev/null || true
 /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$DEST/$APP_NAME/Contents/Info.plist" | xargs -I{} echo "installed version {}"
 
-# 4. launch + keep it in login items (idempotent)
+# 4. launch; the app registers itself to open at login on its first launch
+#    and keeps whatever the user later chose in its menu
 open "$DEST/$APP_NAME"
-osascript -e 'tell application "System Events"
-  if not (exists login item "Handzoff") then
-    make login item at end with properties {path:"'"$DEST/$APP_NAME"'", hidden:true}
-  end if
-end tell' >/dev/null 2>&1 || true
 
 echo "== done =="
 echo "install : $DEST/$APP_NAME"

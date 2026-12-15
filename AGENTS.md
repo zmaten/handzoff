@@ -233,7 +233,9 @@ Architecture rules worth keeping:
    window toolbar (`sceneBridgingOptions`). Edits live in a `SettingsModel` draft until Save;
    closing with unsaved changes asks. Panel opacity and the global shortcut
    apply at once. `open handzoff://settings` opens it (Raycast, or a live
-   check with `screencapture -l`). `HANDZOFF_SNAPSHOT_SETTINGS=<png>` (autotest) renders every
+   check with `screencapture -l`). `open -a ~/Applications/Handzoff.app handzoff://menu`
+   pops up the status item's right-click menu (`StatusMenu.swift`) for the same
+   kind of check; plain `open` may route the URL to another checkout's build. `HANDZOFF_SNAPSHOT_SETTINGS=<png>` (autotest) renders every
    pane as `<png-base>-<pane>.png`; `HANDZOFF_SNAPSHOT_SETTINGS_PANE` picks one.
  - **Settings panes** (`SettingsPane`, grouped in the sidebar): General,
    Accounts, Notifications, Keyboard | Board, Repositories | Agents, Testing,
@@ -276,7 +278,10 @@ Architecture rules worth keeping:
 DONE:
 - ✅ Release pipeline: `git tag vX.Y.Z && release.sh` → versioned artifact in
   `releases/<tag>/` (app + install.sh + zip). install.sh backs up app + data,
-  strips quarantine, installs to ~/Applications, relaunches, idempotent login item.
+  strips quarantine, installs to ~/Applications, relaunches. The app registers its own login item (`LoginItem`, SMAppService)
+  on first launch; installers leave login items alone (an item an older
+  install added through System Events is the same entry, and it would be
+  wiped on every reinstall).
   App icon: `app/Icon/handzoff-source.svg` → `swift run -c release icon-gen`
   → `app/build/AppIcon.icns` (see `app/Icon/README.md`).
  - ✅ Model switched back to `opencode/x-preview-f-free` (quota reset confirmed)
