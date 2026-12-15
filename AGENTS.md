@@ -142,6 +142,8 @@ Architecture rules worth keeping:
   kind of row needs a stop there, its `.id`, and a `CursorHighlight`. Section
   headers (collapse/expand) are not stops. The panel opens on the tab it
   showed last (UserDefaults `panel.lastTab`) with the cursor on the tab bar.
+  A printable key typed outside the search field (`PanelKey.type`) makes the
+  field first responder and passes the press on to it.
   Movement is `PanelNavigation` (`HandzoffCore`, tested). A ticket row runs its
   own action when `activation` changes, so menus and confirmations use the
   row's installed state. The global shortcut is a Carbon hot key

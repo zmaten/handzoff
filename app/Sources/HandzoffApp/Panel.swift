@@ -526,7 +526,7 @@ struct PanelView: View {
         case let .tab(index):
             guard PanelMode.allCases.indices.contains(index) else { return }
             switchMode(PanelMode.allCases[index])
-        case .search:
+        case .search, .type:
             focusSearch()
         case .escape:
             // first the search, then the panel

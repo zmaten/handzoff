@@ -338,7 +338,7 @@ General → Panel position pins it to either place.
 | `↑` `↓` | Move through the search field, the tabs, then the rows and fold toggles. Section headers are for the mouse |
 | `←` `→` | On the tabs: switch tab. On a row: walk its buttons; left of the row is the state icon's action |
 | `↩` or space | Run what is selected. On `…` it opens the row's menu |
-| `/` or `⌘F` | Go to search |
+| `/` or `⌘F` | Go to search. Typing any letter outside the search field starts a search with it |
 | `⌘1`–`⌘4` | Inbox, Board, PRs, Archive |
 | `⌘K` `⌘R` `⌘,` | Command palette, refresh, Settings |
 | `esc` | Clear the search, then close the panel |
