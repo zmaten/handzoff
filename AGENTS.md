@@ -139,7 +139,9 @@ Architecture rules worth keeping:
   focusable, and the search field keeps every key it needs for typing.
   `PanelView.stops()` lists what the cursor can rest on from the same helpers
   the views draw with (`shownGroups`, `boardMatches`, `placeholder`); a new
-  kind of row or header needs a stop there, its `.id`, and a `CursorHighlight`.
+  kind of row needs a stop there, its `.id`, and a `CursorHighlight`. Section
+  headers (collapse/expand) are not stops. The panel opens on the tab it
+  showed last (UserDefaults `panel.lastTab`) with the cursor on the tab bar.
   Movement is `PanelNavigation` (`HandzoffCore`, tested). A ticket row runs its
   own action when `activation` changes, so menus and confirmations use the
   row's installed state. The global shortcut is a Carbon hot key
