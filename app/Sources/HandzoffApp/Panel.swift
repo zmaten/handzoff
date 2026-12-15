@@ -1338,7 +1338,7 @@ struct PanelView: View {
                 let state = store.state(for: ticket)
                 if state == .needsInput {
                     questionTicket = ticket
-                } else if state == .needsReview || state == .inReview
+                } else if state == .needsReview || state == .tested || state == .inReview
                             || state == .prFeedback || state == .prFailing {
                     summaryTicket = ticket
                 } else if store.state(for: ticket) == .failed {
@@ -1579,16 +1579,28 @@ struct TicketRow: View {
             // next, the three segments (bottom to top: analyse, implement,
             // test) say which phases are done. Full = done, half = running or
             // stopped there, grey = not reached.
-            VStack(spacing: 2) {
-                ForEach([2, 1, 0], id: \.self) { phase in
-                    Capsule()
-                        .fill(segmentColor(phase))
-                        .frame(width: 3, height: 8)
+            // Once a pull request carries the work the phases are all done:
+            // one full bar in the pull request's tone takes their place, as on
+            // the PRs tab, solid when it needs the user. Both stay in the
+            // tree and swap by opacity (insertion crashed AttributeGraph).
+            ZStack {
+                VStack(spacing: 2) {
+                    ForEach([2, 1, 0], id: \.self) { phase in
+                        Capsule()
+                            .fill(segmentColor(phase))
+                            .frame(width: 3, height: 8)
+                    }
                 }
+                .opacity(pullRequestStage ? 0 : 1)
+                Capsule()
+                    .fill(state.color)
+                    .frame(width: 3, height: 28)
+                    .opacity(pullRequestStage ? (state.needsYou ? 1 : 0.35) : 0)
             }
             .frame(width: 3, height: 28)
             .opacity(settled ? 0 : 1)
-            .help("Analyse · implement · test — full = done, half = in progress")
+            .help(pullRequestStage ? (pullRequest?.summary ?? state.label)
+                  : "Analyse · implement · test — full = done, half = in progress")
 
             // on hover the state icon becomes the row's next action: pause a
             // running agent, resume a paused one, or start implementing a
@@ -1924,6 +1936,11 @@ struct TicketRow: View {
         return entries
     }
 
+    /// The pull request is where the ticket stands: no local work it lacks.
+    private var pullRequestStage: Bool {
+        state == .inReview || state == .prFeedback || state == .prFailing
+    }
+
     private func segmentColor(_ phase: Int) -> Color {
         let segments = PhaseSegments(progress: progress)
         if phase < segments.done { return state.color }
@@ -1994,17 +2011,26 @@ struct TicketRow: View {
             return pullRequest?.isOpen == true
                 ? "Changes ready — click to review and push them"
                 : "Ready for review — click to open the summary"
+        case .tested:
+            return pullRequest?.isOpen == true
+                ? "Tests passed — click to review and push the changes"
+                : "Tests passed — click to review and open a pull request"
         case .inReview, .prFeedback, .prFailing:
             return "\(pullRequest?.summary ?? "Pull request open") — click for details"
         default: return " "
         }
     }
 
+    /// Two lines mean not started or archived; every state in the pipeline
+    /// has a line, so a row does not shrink and grow as it moves along.
     private var hasDetail: Bool {
         if working { return !(logTail ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
-        return failed || pausedState || needsInput || publishing || state == .analyzed
-            || state == .needsReview || state == .inconclusive
-            || state == .inReview || state == .prFeedback || state == .prFailing
+        if publishing || failed { return true }
+        if settled { return false }
+        switch state {
+        case .new, .idle, .settled: return false
+        default: return true
+        }
     }
 
     /// Failures speak in their tone; otherwise the line is the grey of the
