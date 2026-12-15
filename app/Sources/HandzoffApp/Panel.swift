@@ -763,7 +763,7 @@ struct PanelView: View {
                     }
                     .buttonStyle(.plain)
                     .background(CursorHighlight(shown: slot(Self.headerID(result.section.id)) != nil))
-                    .id(Self.headerID(result.section.id))
+                    .scrollStop(Self.headerID(result.section.id))
                 } else {
                     sectionHeader(result.section.name, tickets: tickets,
                                   cached: result.cachedAt != nil)
@@ -802,7 +802,7 @@ struct PanelView: View {
         }
         .buttonStyle(.plain)
         .background(CursorHighlight(shown: slot(Self.headerID(id)) != nil))
-        .id(Self.headerID(id))
+        .scrollStop(Self.headerID(id))
         if !collapsed {
             sectionRows(sorted, sectionKey: id.uuidString)
         }
@@ -984,7 +984,7 @@ struct PanelView: View {
             onApprove: { runPullRequest(listed, .approve) },
             focus: slot(id).map { slots.indices.contains($0 - 1) ? slots[$0 - 1] : .row }
         )
-        .id(id)
+        .scrollStop(id)
     }
 
     /// Finds a ticket in the panel: searches for its key and switches to the
@@ -1053,7 +1053,7 @@ struct PanelView: View {
                     onAdd: { store.addTicket(ticket) },
                     selected: slot(Self.stopID("search", ticket.key)) != nil
                 )
-                .id(Self.stopID("search", ticket.key))
+                .scrollStop(Self.stopID("search", ticket.key))
             }
         }
     }
@@ -1130,7 +1130,7 @@ struct PanelView: View {
                 groupCaption(group.title, count: group.count, fold: group.fold,
                              selected: slot(Self.foldID(sectionKey, group.title)) != nil,
                              toggle: { toggleQueued(sectionKey) })
-                    .id(Self.foldID(sectionKey, group.title))
+                    .scrollStop(Self.foldID(sectionKey, group.title))
                 ForEach(group.shown) { row($0, usualStatus: usual, section: sectionKey) }
             }
         }
@@ -1311,7 +1311,7 @@ struct PanelView: View {
 
     private func row(_ ticket: Ticket, usualStatus: String? = nil, section: String) -> some View {
         ticketRow(ticket, usualStatus: usualStatus, section: section)
-            .id(Self.stopID(section, ticket.key))
+            .scrollStop(Self.stopID(section, ticket.key))
     }
 
     private func ticketRow(_ ticket: Ticket, usualStatus: String? = nil, section: String) -> TicketRow {
@@ -2261,5 +2261,14 @@ struct RowMenuContent: View {
             }
             .disabled(!enabled)
         }
+    }
+}
+
+private extension View {
+    /// Names this view for the list's `scrollTo`. An explicit `.id` inside a
+    /// `ForEach` is not found by `scrollTo` (macOS 26), a `ForEach`'s own
+    /// identity is, so the view sits in a one-element `ForEach` keyed by `id`.
+    func scrollStop(_ id: String) -> some View {
+        ForEach([id], id: \.self) { _ in self }
     }
 }
