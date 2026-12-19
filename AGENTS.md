@@ -80,7 +80,8 @@ Architecture rules worth keeping:
   lists and records why in `error`. `prs.json` stays keyed by ticket and is not
   involved. Both files share one record (`FORGE_PR_JQ`); `ListedPullRequest`
   (`HandzoffCore/PullRequestList.swift`) adds what a list needs and
-  `ListedState` turns a record into a row state. The forge drops a review
+  `ListedState` turns a record into a row state. Which list comes first is `PullRequestOrder`
+  (UserDefaults, Settings → Pull Requests), read by the tab and `stops()` alike. The forge drops a review
   request once a review is submitted, so "the author pushed since your review"
   comes from comparing the reviewed commit with the head (`reviewedHead`), not
   from the request. Only the user's own pull requests ask for review threads:

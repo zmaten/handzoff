@@ -65,6 +65,8 @@ struct PanelView: View {
     /// The pull request the user is asked to confirm an approval of.
     @UState private var approvalTarget: ListedPullRequest?
     @UState private var showPalette = false
+    /// Which list the PRs tab shows first (Settings → Pull Requests).
+    @AppStorage(PullRequestOrder.key) private var pullRequestOrder = PullRequestOrder.default.rawValue
     @UState private var searchText = ""
     /// Sections whose untouched ("Not started") rows are unfolded.
     @UState private var expandedQueued: Set<String> = []
@@ -496,7 +498,11 @@ struct PanelView: View {
                     }
                 }
             }
-            return rows("review", list.sortedReview, \.reviewState) + rows("mine", list.sortedMine, \.ownState)
+            return PullRequestOrder.stored(pullRequestOrder).sections.flatMap { section in
+                section == "review"
+                    ? rows("review", list.sortedReview, \.reviewState)
+                    : rows("mine", list.sortedMine, \.ownState)
+            }
         case .board:
             let (results, manual, snoozed) = boardMatches(query)
             var stops: [Stop] = []
@@ -854,7 +860,8 @@ struct PanelView: View {
     }
 
     /// The user's pull requests on the forge: the ones waiting for their
-    /// review first, then their own. Each list leads with what needs them.
+    /// review and their own, in the order Settings picks
+    /// (`PullRequestOrder`). Each list leads with what needs them.
     @ViewBuilder
     private var pullRequestsView: some View {
         let list = store.pullRequestList
@@ -881,11 +888,12 @@ struct PanelView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(6)
         } else {
-            if !review.isEmpty {
-                pullRequestSection("To review", section: "review", review, state: \.reviewState, showsAuthor: true)
-            }
-            if !mine.isEmpty {
-                pullRequestSection("Mine", section: "mine", mine, state: \.ownState, showsAuthor: false)
+            ForEach(PullRequestOrder.stored(pullRequestOrder).sections, id: \.self) { section in
+                if section == "review", !review.isEmpty {
+                    pullRequestSection("To review", section: "review", review, state: \.reviewState, showsAuthor: true)
+                } else if section == "mine", !mine.isEmpty {
+                    pullRequestSection("Mine", section: "mine", mine, state: \.ownState, showsAuthor: false)
+                }
             }
             if list.truncated {
                 Text("Long lists are cut: only the most recently updated pull requests are shown.")

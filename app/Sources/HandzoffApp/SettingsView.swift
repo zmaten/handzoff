@@ -57,7 +57,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .agents: ["prompt", "parallel", "interval", "template", "analyze", "implement", "model",
                        "sandbox", "cache", "read", "write"]
         case .testing: ["test", "stack", "port", "docker", "server"]
-        case .pullRequests: ["pr", "github", "draft", "description", "review", "checks", "merge", "filter"]
+        case .pullRequests: ["pr", "github", "draft", "description", "review", "checks", "merge", "filter", "order", "first", "mine"]
         }
     }
 
@@ -706,6 +706,7 @@ private struct TestingPane: View {
 
 private struct PullRequestsPane: View {
     @ObservedObject var model: SettingsModel
+    @AppStorage(PullRequestOrder.key) private var pullRequestOrder = PullRequestOrder.default.rawValue
 
     var body: some View {
         Section {
@@ -742,10 +743,15 @@ private struct PullRequestsPane: View {
 
         Section {
             TextField("Filter", text: model.text(.prListFilter), prompt: Text("archived:false"))
+            Picker("Show first", selection: $pullRequestOrder) {
+                ForEach(PullRequestOrder.allCases) { order in
+                    Text(order.label).tag(order.rawValue)
+                }
+            }
         } header: {
             Text("PRs tab")
         } footer: {
-            Hint("GitHub search qualifiers that narrow both lists, for example org:acme archived:false.")
+            Hint("GitHub search qualifiers that narrow both lists, for example org:acme archived:false. Show first applies right away, without Save.")
         }
 
         Section {
