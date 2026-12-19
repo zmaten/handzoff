@@ -1236,6 +1236,11 @@ func testPanelNavigation() {
     checkEqual(GlobalShortcut.hyper.carbonModifiers, 0x1B00, "all four modifiers")
     checkEqual(Set(GlobalShortcut.allCases.map(\.label)).count, GlobalShortcut.allCases.count, "distinct labels")
 
+    checkEqual(PullRequestOrder.stored(nil), .reviewFirst, "pull requests to review lead by default")
+    checkEqual(PullRequestOrder.stored("nonsense"), .reviewFirst, "an unknown order falls back")
+    checkEqual(PullRequestOrder.stored("mine").sections, ["mine", "review"], "mine first")
+    checkEqual(PullRequestOrder.reviewFirst.sections, ["review", "mine"], "to review first")
+
     checkEqual(PanelPlacement.stored(nil), .byTrigger, "the panel follows how it opens by default")
     checkEqual(PanelPlacement.stored("nonsense"), .byTrigger, "an unknown placement falls back")
     checkEqual(PanelPlacement.allCases.map { [$0.centers(fromKeyboard: true), $0.centers(fromKeyboard: false)] },

@@ -390,3 +390,36 @@ public enum ShortAge {
         return "\(days / 365)y"
     }
 }
+
+/// Which list the PRs tab shows first: pull requests waiting for the user's
+/// review, or the user's own. Stored in UserDefaults (Settings → Pull
+/// Requests); the tab and its keyboard stops read the same order.
+public enum PullRequestOrder: String, CaseIterable, Identifiable, Sendable {
+    case reviewFirst = "review"
+    case mineFirst = "mine"
+
+    /// UserDefaults key holding the raw value.
+    public static let key = "prTab.order"
+    public static let `default` = PullRequestOrder.reviewFirst
+
+    public var id: String { rawValue }
+
+    public static func stored(_ raw: String?) -> PullRequestOrder {
+        raw.flatMap(PullRequestOrder.init(rawValue:)) ?? .default
+    }
+
+    public var label: String {
+        switch self {
+        case .reviewFirst: return "To review first"
+        case .mineFirst: return "Mine first"
+        }
+    }
+
+    /// The tab's section ids, top to bottom.
+    public var sections: [String] {
+        switch self {
+        case .reviewFirst: return ["review", "mine"]
+        case .mineFirst: return ["mine", "review"]
+        }
+    }
+}
