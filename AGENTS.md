@@ -326,7 +326,7 @@ DONE:
   `handzoff stack-down KEY`. The engine stays generic; project glue (e.g. the
   Flowio Deploykit stack) lives in the user's config dir.
 
-- ✅ Pull requests: `handzoff pr KEY` (review sheet: "Open draft pull request")
+- ✅ Pull requests: `handzoff pr KEY` (review sheet: "Draft PR", or "Open PR" with `PR_DRAFT=0`)
   commits, pushes and opens a draft per changed repo; `pr-sync` follows checks,
   reviews and merges into `state/prs.json` (rows: in review / blocked / needs
   you; merged settles the ticket and removes clean worktrees); `pr-fix` and
