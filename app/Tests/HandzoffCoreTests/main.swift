@@ -264,6 +264,7 @@ testPullRequestList()
 testReviews()
 testPanelNavigation()
 testStatusMenu()
+testMarkdownTable()
 testProperties()
 
 print("== \(T.passed) passed, \(T.failures) failed ==")
@@ -1385,4 +1386,23 @@ func testStatusMenu() {
     check(!ReleaseVersion.isNewer("v1.1", than: "v1.1.0") && ReleaseVersion.isNewer("v1.1.1", than: "v1.1"),
           "a missing part counts as zero")
     check(!ReleaseVersion.isNewer("v2.0.0", than: "dev"), "a build without a tag is never told to update")
+}
+
+func testMarkdownTable() {
+    let table = MarkdownTable.parse([
+        "| # | Ticket point | Change |",
+        "|---|:---:|---:|",
+        "| 1 | Label on the `a|b` toggle | Each \\| button |",
+        "| 2 | Short row |",
+    ])
+    checkEqual(table?.header, ["#", "Ticket point", "Change"], "the header row gives the columns")
+    checkEqual(table?.alignments, [.leading, .center, .trailing], "colons set the alignment")
+    checkEqual(table?.rows.first, ["1", "Label on the `a|b` toggle", "Each | button"],
+               "a pipe in code or escaped stays in its cell")
+    checkEqual(table?.rows.last, ["2", "Short row", ""], "a short row is padded to the columns")
+    check(MarkdownTable.parse(["| a | b |", "| c | d |"]) == nil, "no separator row, no table")
+    check(MarkdownTable.parse(["| a | b |", "|---|"]) == nil, "a separator must match the header")
+    checkEqual(MarkdownTable.cells("a | b"), ["a", "b"], "outer pipes are optional")
+    checkEqual(MarkdownTable.parse(["| a |", "|--|", "| x | y | z |"])?.rows, [["x"]],
+               "a long row is cut to the columns")
 }
